@@ -675,3 +675,93 @@ class i3c_arbitrated_sdr_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_arbitrated_sdr_cmd) i3c_arbitrated_sdr_seq;
+
+
+class i3c_join_discover_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_join_discover_cmd)
+  bit [127:0] p_candidates; // input
+  bit [127:0] p_occupied; // input
+  bit [127:0] p_allowed; // input
+  bit [127:0] p_with_data; // input
+  bit p_wait_for_join; // input
+  int unsigned p_max_bytes; // input
+  int unsigned p_attempts; // input
+  int unsigned p_budget; // input
+  bit [6:0] p_assigned[$]; // output
+  logic [63:0] p_identities[$]; // output
+  bit [127:0] p_reserved; // output
+  logic [7:0] p_event_headers[$]; // output
+  logic [7:0] p_event_bytes[$]; // output
+  int unsigned p_event_lengths[$]; // output
+  int unsigned p_event_codes[$]; // output
+  int unsigned p_loss_bits[$]; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_join_discover_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_join_discover_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_candidates=src.p_candidates;
+    p_occupied=src.p_occupied;
+    p_allowed=src.p_allowed;
+    p_with_data=src.p_with_data;
+    p_wait_for_join=src.p_wait_for_join;
+    p_max_bytes=src.p_max_bytes;
+    p_attempts=src.p_attempts;
+    p_budget=src.p_budget;
+    p_assigned=src.p_assigned;
+    p_identities=src.p_identities;
+    p_reserved=src.p_reserved;
+    p_event_headers=src.p_event_headers;
+    p_event_bytes=src.p_event_bytes;
+    p_event_lengths=src.p_event_lengths;
+    p_event_codes=src.p_event_codes;
+    p_loss_bits=src.p_loss_bits;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_join_discover_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_candidates!==other.p_candidates) return 0;
+    if(p_occupied!==other.p_occupied) return 0;
+    if(p_allowed!==other.p_allowed) return 0;
+    if(p_with_data!==other.p_with_data) return 0;
+    if(p_wait_for_join!==other.p_wait_for_join) return 0;
+    if(p_max_bytes!==other.p_max_bytes) return 0;
+    if(p_attempts!==other.p_attempts) return 0;
+    if(p_budget!==other.p_budget) return 0;
+    if(p_assigned!==other.p_assigned) return 0;
+    if(p_identities!==other.p_identities) return 0;
+    if(p_reserved!==other.p_reserved) return 0;
+    if(p_event_headers!==other.p_event_headers) return 0;
+    if(p_event_bytes!==other.p_event_bytes) return 0;
+    if(p_event_lengths!==other.p_event_lengths) return 0;
+    if(p_event_codes!==other.p_event_codes) return 0;
+    if(p_loss_bits!==other.p_loss_bits) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.join_discover(p_candidates,
+      p_occupied,
+      p_allowed,
+      p_with_data,
+      p_wait_for_join,
+      p_max_bytes,
+      p_attempts,
+      p_budget,
+      p_assigned,
+      p_identities,
+      p_reserved,
+      p_event_headers,
+      p_event_bytes,
+      p_event_lengths,
+      p_event_codes,
+      p_loss_bits,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_join_discover_cmd) i3c_join_discover_seq;

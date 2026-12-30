@@ -40,14 +40,27 @@ task automatic transfer_block(
 endtask
 
 
-task automatic start_header(input bit [7:0] h, output bit ack);
+task automatic header_level(input bit [7:0] h,output logic ack_level);
   sda_oe=0; tick(); scl=1; tick(); sda_out=0; sda_oe=1; tick(); scl=0;
   for(int i=7;i>=0;i--) sdr(h[i],0);
-  sda_oe=0; tick(); scl=1; tick(); ack=sda_in===0; scl=0;
+  sda_oe=0; tick(); scl=1; tick(); ack_level=sda_in; scl=0;
+endtask
+task automatic start_header(input bit [7:0] h, output bit ack);
+  logic ack_level;
+  header_level(h,ack_level);
+  ack=ack_level===0;
 endtask
 task automatic stop_bus();
   sda_oe=1; sda_out=0; tick(); scl=1; tick(); sda_oe=0; tick();
 endtask
+bit [7:0] capabilities[bit[6:0]];
+byte unsigned active_endxfer[bit[6:0]];
+function automatic void forget_target(input bit [6:0] addr);
+  capabilities.delete(addr); active_endxfer.delete(addr);
+endfunction
+always @(negedge rst_n) begin
+  capabilities.delete(); active_endxfer.delete();
+end
 task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
                          input bit [7:0] payload[$],output bit ack);
   start_header(8'hfc,ack);
@@ -60,18 +73,55 @@ task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
       sdr(~^payload[i],1);
     end
   end
+  if(ack && cmd==8'h06) begin capabilities.delete(); active_endxfer.delete(); end
+  if(ack && (cmd inside {8'h87,8'h88}) && payload.size()) begin
+    forget_target(dest); forget_target(payload[0][7:1]);
+  end
   stop_bus();
 endtask
 function automatic bit legal_da(input bit [6:0] a);
   return a>=8 && a<120 && !(a inside {7'h3e,7'h5e,7'h6e,7'h76});
 endfunction
 
+task automatic daa_rounds(input bit [6:0] addresses[$],
+    ref logic [63:0] identities[$],ref bit [127:0] reserved,output int unsigned status);
+  logic ack_level;
+  logic [63:0] identity;
+  bit [7:0] v;
+  v=8'h07;
+  for(int i=7;i>=0;i--) sdr(v[i],1);
+  sdr(~^v,1);
+  // An exact fill leaves the presence of further devices undetermined.
+  status=8;
+  foreach(addresses[i]) begin
+    header_level(8'hfd,ack_level);
+    if(ack_level!==0) begin status=ack_level===1?0:5; break; end
+    for(int k=63;k>=0;k--) begin
+      tick(); scl=1; tick(); identity[k]=sda_in; scl=0;
+    end
+    // Claim before presenting the address. Cancellation during its ACK
+    // cannot safely return this candidate to the free pool.
+    reserved[addresses[i]]=1;
+    forget_target(addresses[i]);
+    v={addresses[i],~^addresses[i]};
+    for(int k=7;k>=0;k--) sdr(v[k],0);
+    sda_oe=0; tick(); scl=1; tick(); ack_level=sda_in; scl=0;
+    if(ack_level!==0) begin
+      if(ack_level===1) reserved[addresses[i]]=0;
+      status=$isunknown(ack_level)?5:2; break;
+    end
+    identities.push_back(identity);
+    if($isunknown(identity)) begin status=4; break; end
+  end
+  stop_bus();
+endtask
+
 task automatic daa_discover(input bit [6:0] addresses[$],input bit [127:0] occupied,
     output logic [63:0] identities[$],output int unsigned status);
   bit ack;
-  logic [63:0] identity;
+  bit [127:0] reserved;
   bit [127:0] used;
-  bit [7:0] v;
+  reserved=occupied;
   identities.delete(); used=occupied; status=1;
   if(!addresses.size()) return;
   foreach(addresses[i]) begin
@@ -81,25 +131,7 @@ task automatic daa_discover(input bit [6:0] addresses[$],input bit [127:0] occup
   if(sda_in!==1 || scl!==1) begin status=3; return; end
   start_header(8'hfc,ack);
   if(!ack) begin status=2; stop_bus(); return; end
-  v=8'h07;
-  for(int i=7;i>=0;i--) sdr(v[i],1);
-  sdr(~^v,1);
-  // An exact fill leaves the presence of further devices undetermined.
-  status=8;
-  foreach(addresses[i]) begin
-    start_header(8'hfd,ack);
-    if(!ack) begin status=0; break; end
-    for(int k=63;k>=0;k--) begin
-      tick(); scl=1; tick(); identity[k]=sda_in; scl=0;
-    end
-    v={addresses[i],~^addresses[i]};
-    for(int k=7;k>=0;k--) sdr(v[k],0);
-    sda_oe=0; tick(); scl=1; tick(); ack=sda_in===0; scl=0;
-    if(!ack) begin status=2; break; end
-    identities.push_back(identity);
-    if($isunknown(identity)) begin status=4; break; end
-  end
-  stop_bus();
+  daa_rounds(addresses,identities,reserved,status);
 endtask
 
 task automatic assign_addresses(input bit [6:0] addresses[$],
@@ -314,7 +346,7 @@ task automatic accept_event(input bit accept,input int unsigned max_bytes,
   header=sampled;
 endtask
 
-bit [7:0] capabilities[bit[6:0]];
+
 task automatic retry_header(input byte unsigned h,input int unsigned attempts,output bit ack);
   bit won;
   ack=0;
@@ -498,7 +530,7 @@ task automatic endxfer(input bit broadcast,rd,input bit[6:0] address,
   end
   stop_bus();
 endtask
-byte unsigned active_endxfer[bit[6:0]];
+
 task automatic set_endxfer(input bit broadcast,input bit[6:0] address,
     input byte unsigned setting,output bit ok);
   byte unsigned v;
@@ -592,4 +624,73 @@ task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
     disable fork;
   end join
   if(!done) begin idle(); status=rst_n===1?3:6; end
+endtask
+
+
+// Wait for Hot-Join or start enumeration immediately. A competing IBI
+// is serviced on its winning header before retrying the broadcast.
+task automatic join_discover(input bit [127:0] candidates,occupied,allowed,with_data,
+    input bit wait_for_join,input int unsigned max_bytes,attempts,budget,
+    output bit [6:0] assigned[$],output logic [63:0] identities[$],
+    output bit [127:0] reserved,output logic [7:0] event_headers[$],event_bytes[$],
+    output int unsigned event_lengths[$],event_codes[$],loss_bits[$],status);
+  bit [6:0] pool[$];
+  bit done,joined;
+  bit [127:0] held;
+  logic [63:0] accepted[$];
+  status=1; reserved=occupied; held=occupied; joined=!wait_for_join;
+  assigned.delete(); identities.delete(); event_headers.delete(); event_bytes.delete();
+  event_lengths.delete(); event_codes.delete(); loss_bits.delete();
+  if(!budget || !attempts) return;
+  for(int i=0;i<128;i++)
+    if(candidates[i] && !occupied[i] && legal_da(i[6:0])) pool.push_back(i[6:0]);
+  if(!pool.size()) begin status=8; return; end
+  status=7;
+  fork begin
+    fork
+      begin
+        repeat(attempts) begin
+          logic [7:0] header,payload[$];
+          bit won;
+          int unsigned loss,code;
+          won=0; loss=8;
+          if(!joined) event_frame(allowed,with_data,1,max_bytes,header,payload,code);
+          else begin
+            resolve_header(8'hfc,header,won,loss);
+            if(won) begin
+              tick(); scl=1; tick();
+              if(sda_in!==0) begin
+                status=$isunknown(sda_in)?5:2; scl=0; stop_bus();
+              end else begin
+                scl=0;
+                daa_rounds(pool,accepted,held,status);
+              end
+              break;
+            end
+            event_tail(allowed,with_data,1,max_bytes,header,payload,code);
+          end
+          event_headers.push_back(header); event_lengths.push_back(payload.size());
+          event_codes.push_back(code); loss_bits.push_back(loss);
+          foreach(payload[j]) event_bytes.push_back(payload[j]);
+          if(code==5) begin status=5; break; end
+          if(!code && header==8'h04) joined=1;
+          // A legal IBI source is already assigned, even if its event
+          // was refused. Exclude it before the next ENTDAA attempt.
+          if(header[0] && legal_da(header[7:1])) begin
+            held[header[7:1]]=1;
+            for(int k=pool.size()-1;k>=0;k--)
+              if(pool[k]==header[7:1]) pool.delete(k);
+            if(!pool.size()) begin status=8; break; end
+          end
+        end
+        done=1;
+      end
+      repeat(budget) sample_edge();
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done) begin idle(); status=rst_n===1?3:6; end
+  identities=accepted; reserved=held;
+  foreach(accepted[i]) assigned.push_back(pool[i]);
 endtask

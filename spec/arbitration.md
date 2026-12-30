@@ -35,3 +35,7 @@ attempts includes the initial attempt. Only event arbitration consumes a retry. 
 * The older retry_header entry point cannot return event data. On arbitration loss it now clocks the remaining header, NACKs the event and sends STOP. Choose the managed service when the controller should accept events.
 
 This service covers private SDR traffic. An event arriving while a different controller already owns the clock is outside this single-controller interface. Runtime qualification is pending.
+
+## Incremental discovery
+
+See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded assignment and partial reservations.

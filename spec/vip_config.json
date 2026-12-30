@@ -68,7 +68,8 @@
     "i3c_set_dynamic_seq",
     "i3c_ccc_identity_seq",
     "i3c_receive_event_seq",
-    "i3c_arbitrated_sdr_seq"
+    "i3c_arbitrated_sdr_seq",
+    "i3c_join_discover_seq"
   ],
   "monitor_extension": "HDR-DDR integrity and SDR parity",
   "responder_api": "post_key",

@@ -42,3 +42,7 @@ The service expects an event receive window. Use arbitrated_sdr to handle a targ
 ## Controller arbitration
 
 See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
+
+## Incremental discovery
+
+See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded assignment and partial reservations.
