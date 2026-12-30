@@ -176,3 +176,78 @@ task automatic accept_event(input bit accept,input int unsigned max_bytes,
   end
   stop_bus();
 endtask
+
+
+bit [7:0] capabilities[bit[6:0]];
+task automatic retry_header(input byte unsigned h,input int unsigned attempts,output bit ack);
+  bit won;
+  ack=0;
+  for(int i=0;i<attempts;i++) begin
+    arbitrate_sdr(h,won);
+    if(won) begin
+      tick(); scl=1; tick(); ack=sda_in===0; scl=0;
+      if(ack) return;
+      stop_bus();
+    end
+    repeat(2+(1<<(i>6?6:i))) tick();
+  end
+endtask
+task automatic discover_hdr(input bit[6:0] address,output bit supported);
+  bit ack;
+  bit[7:0] cmd;
+  logic[7:0] capability;
+  supported=0; cmd=8'he0;
+  retry_header(8'hfc,4,ack); if(!ack) return;
+  for(int i=7;i>=0;i--) sdr(cmd[i],1);
+  sdr(~^cmd,1); start_header({address,1'b1},ack);
+  if(ack) begin
+    sda_oe=0;
+    for(int i=7;i>=0;i--) begin
+      tick(); scl=1; tick(); capability[i]=sda_in; scl=0;
+    end
+    tick(); scl=1; tick(); sda_out=0; sda_oe=1; tick(); scl=0;
+    if(!$isunknown(capability)) begin
+      capabilities[address]=capability; supported=capability[0];
+    end
+  end
+  stop_bus();
+endtask
+task automatic hdr_exit();
+  scl=0; sda_oe=1;
+  repeat(4) begin sda_out=1; tick(); sda_out=0; tick(); end
+  stop_bus();
+endtask
+// Fixed-length DDR using default write preamble and target-driven read data.
+task automatic managed_ddr(input byte unsigned opcode,input bit[6:0] address,
+    inout bit[15:0] data[$],output int status);
+  bit ack,capable;
+  bit[7:0] cmd;
+  bit[1:0] preambles[$];
+  bit edges[$];
+  logic observed[$];
+  bit[15:0] command,decoded[$];
+  status=4;
+  if(!data.size()) return;
+  if(!capabilities.exists(address)) begin
+    discover_hdr(address,capable); if(!capable) return;
+  end
+  if(!capabilities[address][0]) return;
+  retry_header(8'hfc,4,ack); if(!ack) return;
+  cmd='h20;
+  for(int i=7;i>=0;i--) sdr(cmd[i],1);
+  sdr(~^cmd,1);
+  foreach(data[i]) preambles.push_back(i==0?2:3);
+  hdr_encode(opcode,address,data,preambles,edges);
+  if(!opcode[7]) begin hdr_ddr_edges(edges,0,observed); status=0; end
+  else begin
+    edges=edges[0:19];
+    hdr_ddr_edges(edges,data.size()*20+12,observed);
+    foreach(observed[i]) begin
+      if($isunknown(observed[i])) begin hdr_exit(); status=5; return; end
+      edges.push_back(observed[i]);
+    end
+    hdr_decode(edges,command,decoded,status);
+    if(!status) data=decoded;
+  end
+  hdr_exit();
+endtask

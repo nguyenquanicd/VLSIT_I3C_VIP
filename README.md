@@ -26,9 +26,14 @@ Dynamic address assignment participant, SDR private access, broadcast and direct
 
 Call assign_addresses with available addresses and inspect returned identities. ccc_write takes a command, destination and byte queue. hdr_ddr_edges expects already framed bits and returns raw samples.
 
-**Current limits** — The caller selects preamble/turnaround timing, lane assignment, HDR entry and exit policy and mixed-bus retry scheduling. No automatic HDR mode negotiation.
+**Current limits** — Uses default write preamble without optional ACK. Variable-length aborts and target-specific turnaround require the edge API.
 
 
 ## Extended profile
 
 [HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads](spec/extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.
+
+
+## Capability discovery, fixed-length HDR-DDR and lane mapping
+
+See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.

@@ -6,7 +6,7 @@ Use hdr_encode and hdr_decode with command, address, data words and context-spec
 
 ## Integration limits
 
-The caller selects preamble/turnaround timing, lane assignment, HDR entry and exit policy and mixed-bus retry scheduling. No automatic HDR mode negotiation.
+Uses default write preamble without optional ACK. Variable-length aborts and target-specific turnaround require the edge API.
 
 Use the updated sim/i3c_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 
@@ -20,3 +20,8 @@ Use the updated sim/i3c_vip.f from the repository root with UVM compiled first. 
 ## Reference and evidence
 
 Design reference — MIPI I3C Basic 1.2, HDR-DDR, Hot-Join and IBI. Development source only. Simulation, conformance, coverage, mutation and independent RTL qualification are NOT_RUN. Never substitute these stimulus utilities for a separately sourced RTL DUT.
+
+
+## Capability discovery, fixed-length HDR-DDR and lane mapping
+
+See the [profile API and configuration](profiles.md). Runtime qualification is deferred.

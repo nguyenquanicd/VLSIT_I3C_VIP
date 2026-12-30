@@ -22,7 +22,7 @@ Set PID, BCR and DCR before ENTDAA. Broadcast RSTDAA clears the assigned flag. D
 
 ## Limits
 
-The caller selects preamble/turnaround timing, lane assignment, HDR entry and exit policy and mixed-bus retry scheduling. No automatic HDR mode negotiation. See [extension API](extensions.md) for details. No qualification results.
+Uses default write preamble without optional ACK. Variable-length aborts and target-specific turnaround require the edge API. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
@@ -34,3 +34,8 @@ Use standalone interface tasks only with the corresponding driver quiescent, res
 ## Extended profile
 
 [HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads](extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.
+
+
+## Capability discovery, fixed-length HDR-DDR and lane mapping
+
+See the [profile API and configuration](profiles.md). Runtime qualification is deferred.

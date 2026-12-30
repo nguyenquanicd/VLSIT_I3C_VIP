@@ -15,3 +15,8 @@ Dynamic address assignment participant, SDR private access, broadcast and direct
 ## Unreleased extended profile
 
 HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads. See [integration notes](spec/extensions.md).
+
+
+## Capability discovery, fixed-length HDR-DDR and lane mapping
+
+See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.

@@ -18,4 +18,22 @@ interface i3c_lanes_if #(parameter int LANES=2)(input logic ref_clk,
     end
     enable=0;
   endtask
+task automatic mapped_exchange(input bit serial_bits[$],input int unsigned drive_count,
+      input int unsigned lane_map[LANES],output logic result[$]);
+    bit [LANES-1:0] symbols[$],owners[$],used;
+    logic [LANES-1:0] samples[$];
+    if(serial_bits.size()%LANES || drive_count>serial_bits.size()) $fatal(1,"Invalid symbol length");
+    foreach(lane_map[i]) begin
+      if(lane_map[i]>=LANES || used[lane_map[i]]) $fatal(1,"Invalid lane map");
+      used[lane_map[i]]=1;
+    end
+    foreach(serial_bits[i]) begin
+      if(i%LANES==0) begin symbols.push_back(0); owners.push_back(0); end
+      symbols[i/LANES][lane_map[i%LANES]]=serial_bits[i];
+      owners[i/LANES][lane_map[i%LANES]]=i<drive_count;
+    end
+    exchange(symbols,owners,samples);
+    result.delete();
+    foreach(serial_bits[i]) result.push_back(samples[i/LANES][lane_map[i%LANES]]);
+  endtask
 endinterface
