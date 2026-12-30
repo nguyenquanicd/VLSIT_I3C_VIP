@@ -237,6 +237,17 @@ class i3c_monitor extends uvm_monitor;
     frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction
 
+  logic [4:0] running_crc;
+  function void consume_symbol(logic [17:0] body);
+    logic feedback;
+    if($isunknown(body) || body[1:0]!=={^(body[17:2]&16'haaaa),~^(body[17:2]&16'h5555)}) begin
+      frame.malformed=1; frame.reason="HDR DDR parity";
+    end
+    for(int k=17;k>=2;k--) begin
+      feedback=running_crc[4]^body[k];
+      running_crc={running_crc[3:0],1'b0}^(feedback?5'h05:5'h00);
+    end
+  endfunction
   function void decode_ddr(i3c_sample p);
     bit changed;
     changed=p.scl!==last_scl;
@@ -257,7 +268,8 @@ class i3c_monitor extends uvm_monitor;
         frame.command=symbol[17:2]; frame.address=symbol[9:3];
         frame.read_en=symbol[17]; frame.preambles.push_back(symbol[19:18]);
         frame.parity.push_back(symbol[1:0]); frame.malformed=symbol[19:18]!==1;
-        octets=1; symbol_bits=0;
+        running_crc=31; consume_symbol(symbol[17:0]);
+          octets=1; symbol_bits=0;
       end
       return;
     end
@@ -268,10 +280,14 @@ class i3c_monitor extends uvm_monitor;
     end
     if(symbol_bits==12 && (symbol[19:18]==1 || frame.terminated)) begin
       frame.has_crc=1; frame.token=symbol[17:14]; frame.crc=symbol[13:9];
+        if(symbol[17:8]!=={4'hc,running_crc,1'b1}) begin
+          frame.malformed=1; frame.reason="HDR DDR CRC trailer";
+        end
       return;
     end
     if(symbol_bits==20) begin
-      frame.words.push_back(symbol[17:2]); frame.parity.push_back(symbol[1:0]);
+      consume_symbol(symbol[17:0]);
+        frame.words.push_back(symbol[17:2]); frame.parity.push_back(symbol[1:0]);
       octets++; symbol_bits=0;
     end
   endfunction
@@ -294,7 +310,7 @@ class i3c_monitor extends uvm_monitor;
     if(start_seen || stop_seen) begin
       if(frame!=null) begin
         frame.repeated_end=start_seen;
-        frame.malformed=!octets || count>1;
+        frame.malformed|=!octets || count>1;
         prior_address=frame.address; prior_ten=frame.ten_bit;
         publish(frame); frame=null; segment++;
       end
@@ -303,16 +319,20 @@ class i3c_monitor extends uvm_monitor;
       frame.restarted=segment!=0; count=0; octets=0; shift=0; return;
     end
     if(frame==null || !rise) return;
+    if($isunknown(value)) begin frame.malformed=1; frame.reason="unknown SDA sample"; end
     if(count<8) begin shift[7-count]=value; count++; return; end
     if(!octets) begin
       frame.header=shift; frame.read_en=shift[0]; frame.header_ack=!value;
       frame.address=shift[7:1];
-      frame.ten_bit=0 && shift[7:3]==5'b11110;
+      frame.ten_bit=0;
       if(frame.ten_bit && shift[0] && prior_ten) frame.address=prior_address;
     end else if(octets==1 && frame.ten_bit && !frame.read_en) begin
       frame.address={frame.header[2:1],shift}; frame.header_ack&=!value;
     end else begin
       frame.words.push_back(shift); frame.ninth.push_back(value);
+      if(cfg.check_sdr_parity && !frame.read_en && value!==~^shift) begin
+        frame.malformed=1; frame.reason="SDR write parity";
+      end
       if(frame.header==8'hfc && octets==1 && shift==8'h20 && frame.header_ack===1)
         entering_hdr=1;
     end

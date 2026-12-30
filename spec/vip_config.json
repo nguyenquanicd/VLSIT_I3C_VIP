@@ -64,5 +64,6 @@
     "i3c_set_endxfer_seq",
     "i3c_configured_ddr_seq",
     "i3c_chain_seq"
-  ]
+  ],
+  "monitor_extension": "HDR-DDR integrity and SDR parity"
 }

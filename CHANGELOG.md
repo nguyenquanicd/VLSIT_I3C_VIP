@@ -50,3 +50,10 @@ See [sequence classes and monitor coverage](spec/stimulus.md). Runtime qualifica
 ## Sequenced operations
 
 See [multi-step UVM operations](spec/services.md) for command fields and an example.
+
+
+## HDR-DDR integrity and SDR parity
+
+The HDR-DDR monitor accumulates CRC5 over the command and payload, checks word parity, and validates the received trailer when present. Enable check_sdr_parity only for SDR writes using parity in the ninth slot. Leave it off when ACK-based legacy traffic shares the segment.
+
+Runtime qualification remains deferred.

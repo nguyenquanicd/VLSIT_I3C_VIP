@@ -33,3 +33,8 @@ See [target behavior](peer_modes.md), [combined transfers](combinations.md), [ad
 ## Status
 
 Design reference — MIPI I3C Basic 1.2, HDR-DDR, Hot-Join and IBI. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+
+## HDR-DDR integrity and SDR parity
+
+The HDR-DDR monitor accumulates CRC5 over the command and payload, checks word parity, and validates the received trailer when present. Enable check_sdr_parity only for SDR writes using parity in the ninth slot. Leave it off when ACK-based legacy traffic shares the segment.
