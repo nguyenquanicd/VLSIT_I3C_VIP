@@ -1,0 +1,4 @@
+`ifndef I3C_VIP_DEFINES_SVH
+`define I3C_VIP_DEFINES_SVH
+`define I3C_VIP_CHECK_ID "I3C_001"
+`endif

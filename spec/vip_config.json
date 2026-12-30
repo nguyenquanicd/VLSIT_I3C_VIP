@@ -1,0 +1,23 @@
+{
+  "id": "013",
+  "tag": "i3c",
+  "protocol": "I3C",
+  "scope": "SDR private write to an assigned 7-bit dynamic address, one byte with odd parity T bit",
+  "deferred": "ENTDAA, CCC, broadcast header, read turnaround, IBI, HDR and legacy devices",
+  "outputs": {
+    "scl": 1,
+    "sda_out": 1,
+    "sda_oe": 1
+  },
+  "inputs": {
+    "sda_in": 1
+  },
+  "request": {
+    "addr": 7,
+    "data": 8
+  },
+  "qualification": "NOT_RUN",
+  "approved_gates": [],
+  "schema": "vlsit_preview/1",
+  "status": "UNQUALIFIED"
+}
