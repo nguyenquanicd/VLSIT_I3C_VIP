@@ -2,8 +2,8 @@
   "id": "013",
   "tag": "i3c",
   "protocol": "I3C",
-  "scope": "SDR private write to an assigned 7-bit dynamic address, one byte with odd parity T bit",
-  "deferred": "ENTDAA, CCC, broadcast header, read turnaround, IBI, HDR and legacy devices",
+  "scope": "SDR private multi-byte writes, assigned-address reads with T-bit termination, broadcast write CCC payloads",
+  "deferred": "No ENTDAA, HDR, in-band interrupt handling, direct CCC or legacy arbitration",
   "outputs": {
     "scl": 1,
     "sda_out": 1,
@@ -19,5 +19,11 @@
   "qualification": "NOT_RUN",
   "approved_gates": [],
   "schema": "vlsit_preview/1",
-  "status": "UNQUALIFIED"
+  "status": "UNQUALIFIED",
+  "reference": "MIPI I3C Basic SDR profile",
+  "block_options": {
+    "opt_addr": "32",
+    "opt_read_en": "0",
+    "opt_broadcast": "0"
+  }
 }

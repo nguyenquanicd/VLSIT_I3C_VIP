@@ -2,7 +2,7 @@
 
 **Development preview · NOT_RUN · no approved gates**
 
-SDR private write to an assigned 7-bit dynamic address, one byte with odd parity T bit. Deferred scope includes ENTDAA, CCC, broadcast header, read turnaround, IBI, HDR and legacy devices.
+SDR private multi-byte writes, assigned-address reads with T-bit termination, broadcast write CCC payloads. Deferred scope includes No ENTDAA, HDR, in-band interrupt handling, direct CCC or legacy arbitration.
 
 [Draft contract](spec/i3c_vip_spec.md) · [Interface and transfer task](hdl/i3c_if.sv) · [Active example](examples/quickstart/i3c_quickstart.sv) · [Passive example](examples/passive/i3c_passive.sv)
 
@@ -13,3 +13,7 @@ The sample stream is agent.monitor.samples. The item test checks constructor def
 [Checker](hdl/i3c_checker.sv) · [Preview configuration](spec/vip_config.json) · [Parent catalog](https://github.com/nguyenquanicd/VLSIT_OPEN_VIP_CORE)
 
 The preview configuration documents the source interface. It has not been approved as a flow input. The self-test covers item construction only. The shared base snapshot comes from VLSIT_ASIC_VIP_DESIGN_AI_FLOW d27f1da35e6d.
+
+## Extended transfers
+
+[Block API, protocol options and limitations](spec/block_api.md) · Development source, verification deferred.

@@ -36,4 +36,5 @@ interface i3c_if(input logic clk, rst_n);
     input rst_n, scl, sda_out, sda_oe, sda_in;
   endclocking
   i3c_checker u_checker (.*);
+  `include "i3c_block.svh"
 endinterface
