@@ -22,7 +22,7 @@ Set PID, BCR and DCR before ENTDAA. Broadcast RSTDAA clears the assigned flag. D
 
 ## Limits
 
-Configure ENDXFER and bus pull-ups for the target before requesting flow control. max_read bounds the receive buffer. See the [MIPI flow control FAQ](https://www.mipi.org/resources/I3C-frequently-asked-questions). See [extension API](extensions.md) for details. No qualification results.
+Use settings and write ACK flags supported by the target. Broadcast affects all participating targets. The addressed target provides readback. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
@@ -44,3 +44,8 @@ See the [profile API and configuration](profiles.md). Runtime qualification is d
 ## HDR-DDR preamble ownership and early termination
 
 See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
+
+
+## ENDXFER configuration with bounded HDR-DDR flow control
+
+See the [combined mode API](combinations.md). Runtime qualification is deferred.

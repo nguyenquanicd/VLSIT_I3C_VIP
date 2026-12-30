@@ -6,7 +6,7 @@ Use hdr_encode and hdr_decode with command, address, data words and context-spec
 
 ## Integration limits
 
-Configure ENDXFER and bus pull-ups for the target before requesting flow control. max_read bounds the receive buffer. See the [MIPI flow control FAQ](https://www.mipi.org/resources/I3C-frequently-asked-questions).
+Use settings and write ACK flags supported by the target. Broadcast affects all participating targets. The addressed target provides readback.
 
 Use the updated sim/i3c_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 
@@ -30,3 +30,8 @@ See the [profile API and configuration](profiles.md). Runtime qualification is d
 ## HDR-DDR preamble ownership and early termination
 
 See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
+
+
+## ENDXFER configuration with bounded HDR-DDR flow control
+
+See the [combined mode API](combinations.md). Runtime qualification is deferred.

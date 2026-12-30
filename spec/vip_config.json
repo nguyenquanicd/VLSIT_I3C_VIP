@@ -3,7 +3,7 @@
   "tag": "i3c",
   "protocol": "I3C",
   "scope": "SDR private multi-byte writes, assigned-address reads with T-bit termination, broadcast write CCC payloads",
-  "deferred": "Configure ENDXFER and bus pull-ups for the target before requesting flow control. max_read bounds the receive buffer. See the [MIPI flow control FAQ](https://www.mipi.org/resources/I3C-frequently-asked-questions).",
+  "deferred": "Use settings and write ACK flags supported by the target. Broadcast affects all participating targets. The addressed target provides readback.",
   "outputs": {
     "scl": 1,
     "sda_out": 1,
@@ -30,5 +30,6 @@
   "role_extension": "SDR target, dynamic addressing, direct write CCC, IBI arbitration and raw HDR-DDR edges",
   "extensions": "HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads",
   "profile": "Capability discovery, fixed-length HDR-DDR and lane mapping",
-  "advanced_modes": "HDR-DDR preamble ownership and early termination"
+  "advanced_modes": "HDR-DDR preamble ownership and early termination",
+  "combinations": "ENDXFER configuration with bounded HDR-DDR flow control"
 }

@@ -25,3 +25,8 @@ See the [profile API and configuration](spec/profiles.md). Runtime qualification
 ## HDR-DDR preamble ownership and early termination
 
 See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.
+
+
+## ENDXFER configuration with bounded HDR-DDR flow control
+
+See the [combined mode API](spec/combinations.md). Runtime qualification is deferred.

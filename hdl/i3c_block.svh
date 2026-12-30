@@ -333,3 +333,53 @@ task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
   end
   hdr_exit();
 endtask
+
+
+// Defining byte belongs before the repeated START of a directed CCC.
+task automatic endxfer(input bit broadcast,rd,input bit[6:0] address,
+    input byte unsigned subcommand,inout byte unsigned value,output bit ok);
+  byte unsigned cmd;
+  logic [7:0] response;
+  ok=0;
+  if(rd && broadcast) return;
+  cmd=broadcast?8'h12:8'h92;
+  retry_header('hfc,4,ok); if(!ok) return;
+  for(int i=7;i>=0;i--) sdr(cmd[i],1);
+  sdr(~^cmd,1);
+  for(int i=7;i>=0;i--) sdr(subcommand[i],1);
+  sdr(~^subcommand,1);
+  if(!broadcast) start_header({address,rd},ok);
+  if(ok && rd) begin
+    sda_oe=0;
+    for(int i=7;i>=0;i--) begin
+      tick(); scl=1; tick(); response[i]=sda_in; scl=0;
+    end
+    tick(); scl=1; tick(); sda_out=0; sda_oe=1; tick(); scl=0;
+    ok=!$isunknown(response); value=response;
+  end else if(ok) begin
+    for(int i=7;i>=0;i--) sdr(value[i],1);
+    sdr(~^value,1);
+  end
+  stop_bus();
+endtask
+byte unsigned active_endxfer[bit[6:0]];
+task automatic set_endxfer(input bit broadcast,input bit[6:0] address,
+    input byte unsigned setting,output bit ok);
+  byte unsigned v;
+  if(broadcast) active_endxfer.delete(); else active_endxfer.delete(address);
+  v=setting; endxfer(broadcast,0,address,'hf7,v,ok); if(!ok) return;
+  v='haa; endxfer(broadcast,0,address,'haa,v,ok); if(!ok) return;
+  endxfer(0,1,address,'hf7,v,ok);
+  ok=ok && v==setting;
+  if(ok) active_endxfer[address]=v;
+endtask
+task automatic configured_ddr(input byte unsigned opcode,input bit[6:0] address,
+    input byte unsigned setting,input bit write_ack,early,input int unsigned max_read,
+    inout bit[15:0] words[$],output int unsigned count,status);
+  bit ok;
+  if(!active_endxfer.exists(address) || active_endxfer[address]!=setting) begin
+    set_endxfer(0,address,setting,ok);
+    if(!ok) begin count=0; status=8; return; end
+  end
+  flow_ddr(opcode,address,write_ack,early,setting[7:6]==1,max_read,words,count,status);
+endtask

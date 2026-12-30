@@ -1,0 +1,21 @@
+# I3C · ENDXFER configuration with bounded HDR-DDR flow control
+
+## Usage
+
+Use set_endxfer for directed or broadcast setup. It sends the setting with defining byte F7, applies with AA and reads back from the specified address. configured_ddr caches successful directed settings and calls flow_ddr. Status 8 indicates setup failure. Delete active_endxfer and capabilities on address changes or target reset. See the [MIPI ENDXFER FAQ](https://www.mipi.org/resources/I3C-frequently-asked-questions).
+
+## Integration
+
+Use settings and write ACK flags supported by the target. Broadcast affects all participating targets. The addressed target provides readback.
+
+Use sim/i3c_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
+
+## Implementation
+
+- [hdl/i3c_block.svh](../hdl/i3c_block.svh)
+
+See [advanced modes](modes.md), [profile API](profiles.md), [earlier extensions](extensions.md), [responder](responder.md) and [transfer tasks](block_api.md).
+
+## Status
+
+Design reference — MIPI I3C Basic 1.2, HDR-DDR, Hot-Join and IBI. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
