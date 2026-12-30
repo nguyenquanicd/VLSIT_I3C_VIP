@@ -35,3 +35,8 @@ See the [combined mode API](spec/combinations.md). Runtime qualification is defe
 ## I3C target capability, ENDXFER and HDR-DDR responses
 
 See the [peer and monitor API](spec/peer_modes.md). Runtime qualification is deferred.
+
+
+## SDR segments and HDR-DDR symbols
+
+See the [decoded transfer API](spec/monitor.md). Clone any published transaction before retaining or modifying it. Runtime qualification is deferred.

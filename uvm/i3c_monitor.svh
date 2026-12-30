@@ -1,22 +1,319 @@
+// SPDX-License-Identifier: Apache-2.0
+// New object per observation. No dependency on the driver or sequence item.
+class i3c_transfer extends uvm_sequence_item;
+  time started,finished;
+  bit aborted_by_reset,malformed;
+  longint unsigned start_cycle;
+  logic [31:0] words[$];
+  bit hdr;
+  logic [15:0] command;
+  logic [1:0] preambles[$];
+  logic [1:0] parity[$];
+  logic [4:0] crc;
+  logic [3:0] token;
+  bit has_crc;
+  bit rejected;
+  bit terminated;
+  logic [9:0] address;
+  logic read_en;
+  logic [7:0] header;
+  logic header_ack;
+  logic ninth[$];
+  bit restarted;
+  bit repeated_end;
+  bit ten_bit;
+  int unsigned segment;
+  string reason;
+  `uvm_object_utils(i3c_transfer)
+  virtual function void do_copy(uvm_object rhs);
+    i3c_transfer source;
+    if(!$cast(source,rhs) || source==null) begin
+      `uvm_fatal("COPY","Unexpected transaction type")
+      return;
+    end
+    super.do_copy(rhs);
+    started=source.started;
+    finished=source.finished;
+    aborted_by_reset=source.aborted_by_reset;
+    malformed=source.malformed;
+    start_cycle=source.start_cycle;
+    words=source.words;
+    hdr=source.hdr;
+    command=source.command;
+    preambles=source.preambles;
+    parity=source.parity;
+    crc=source.crc;
+    token=source.token;
+    has_crc=source.has_crc;
+    rejected=source.rejected;
+    terminated=source.terminated;
+    address=source.address;
+    read_en=source.read_en;
+    header=source.header;
+    header_ack=source.header_ack;
+    ninth=source.ninth;
+    restarted=source.restarted;
+    repeated_end=source.repeated_end;
+    ten_bit=source.ten_bit;
+    segment=source.segment;
+    reason=source.reason;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_transfer other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(words!==other.words) return 0;
+    if(hdr!==other.hdr) return 0;
+    if(command!==other.command) return 0;
+    if(preambles!==other.preambles) return 0;
+    if(parity!==other.parity) return 0;
+    if(crc!==other.crc) return 0;
+    if(token!==other.token) return 0;
+    if(has_crc!==other.has_crc) return 0;
+    if(rejected!==other.rejected) return 0;
+    if(terminated!==other.terminated) return 0;
+    if(address!==other.address) return 0;
+    if(read_en!==other.read_en) return 0;
+    if(header!==other.header) return 0;
+    if(header_ack!==other.header_ack) return 0;
+    if(ninth!==other.ninth) return 0;
+    if(restarted!==other.restarted) return 0;
+    if(repeated_end!==other.repeated_end) return 0;
+    if(ten_bit!==other.ten_bit) return 0;
+    if(segment!==other.segment) return 0;
+    return 1;
+  endfunction
+  virtual function string convert2string();
+    string text; text="i3c_transfer";
+    text={text,$sformatf(" started=%0h",started)};
+    text={text,$sformatf(" finished=%0h",finished)};
+    text={text,$sformatf(" aborted_by_reset=%0h",aborted_by_reset)};
+    text={text,$sformatf(" malformed=%0h",malformed)};
+    text={text,$sformatf(" start_cycle=%0h",start_cycle)};
+    foreach(words[i]) text={text,$sformatf(" words[%0d]=%0h",i,words[i])};
+    text={text,$sformatf(" hdr=%0h",hdr)};
+    text={text,$sformatf(" command=%0h",command)};
+    foreach(preambles[i]) text={text,$sformatf(" preambles[%0d]=%0h",i,preambles[i])};
+    foreach(parity[i]) text={text,$sformatf(" parity[%0d]=%0h",i,parity[i])};
+    text={text,$sformatf(" crc=%0h",crc)};
+    text={text,$sformatf(" token=%0h",token)};
+    text={text,$sformatf(" has_crc=%0h",has_crc)};
+    text={text,$sformatf(" rejected=%0h",rejected)};
+    text={text,$sformatf(" terminated=%0h",terminated)};
+    text={text,$sformatf(" address=%0h",address)};
+    text={text,$sformatf(" read_en=%0h",read_en)};
+    text={text,$sformatf(" header=%0h",header)};
+    text={text,$sformatf(" header_ack=%0h",header_ack)};
+    foreach(ninth[i]) text={text,$sformatf(" ninth[%0d]=%0h",i,ninth[i])};
+    text={text,$sformatf(" restarted=%0h",restarted)};
+    text={text,$sformatf(" repeated_end=%0h",repeated_end)};
+    text={text,$sformatf(" ten_bit=%0h",ten_bit)};
+    text={text,$sformatf(" segment=%0h",segment)};
+    text={text," ",reason};
+    return text;
+  endfunction
+  virtual function void do_record(uvm_recorder recorder);
+    super.do_record(recorder);
+    recorder.record_field("started",started,$bits(started),UVM_HEX);
+    recorder.record_field("finished",finished,$bits(finished),UVM_HEX);
+    recorder.record_field("aborted_by_reset",aborted_by_reset,$bits(aborted_by_reset),UVM_HEX);
+    recorder.record_field("malformed",malformed,$bits(malformed),UVM_HEX);
+    recorder.record_field("start_cycle",start_cycle,$bits(start_cycle),UVM_HEX);
+    foreach(words[i]) recorder.record_field($sformatf("words[%0d]",i),words[i],$bits(words[i]),UVM_HEX);
+    recorder.record_field("hdr",hdr,$bits(hdr),UVM_HEX);
+    recorder.record_field("command",command,$bits(command),UVM_HEX);
+    foreach(preambles[i]) recorder.record_field($sformatf("preambles[%0d]",i),preambles[i],$bits(preambles[i]),UVM_HEX);
+    foreach(parity[i]) recorder.record_field($sformatf("parity[%0d]",i),parity[i],$bits(parity[i]),UVM_HEX);
+    recorder.record_field("crc",crc,$bits(crc),UVM_HEX);
+    recorder.record_field("token",token,$bits(token),UVM_HEX);
+    recorder.record_field("has_crc",has_crc,$bits(has_crc),UVM_HEX);
+    recorder.record_field("rejected",rejected,$bits(rejected),UVM_HEX);
+    recorder.record_field("terminated",terminated,$bits(terminated),UVM_HEX);
+    recorder.record_field("address",address,$bits(address),UVM_HEX);
+    recorder.record_field("read_en",read_en,$bits(read_en),UVM_HEX);
+    recorder.record_field("header",header,$bits(header),UVM_HEX);
+    recorder.record_field("header_ack",header_ack,$bits(header_ack),UVM_HEX);
+    foreach(ninth[i]) recorder.record_field($sformatf("ninth[%0d]",i),ninth[i],$bits(ninth[i]),UVM_HEX);
+    recorder.record_field("restarted",restarted,$bits(restarted),UVM_HEX);
+    recorder.record_field("repeated_end",repeated_end,$bits(repeated_end),UVM_HEX);
+    recorder.record_field("ten_bit",ten_bit,$bits(ten_bit),UVM_HEX);
+    recorder.record_field("segment",segment,$bits(segment),UVM_HEX);
+    recorder.record_string("reason",reason);
+  endfunction
+  function new(string name="i3c_transfer");
+    super.new(name); started=$time;
+  endfunction
+endclass
+
 class i3c_monitor extends uvm_monitor;
   `uvm_component_utils(i3c_monitor)
   i3c_cfg cfg;
   uvm_analysis_port #(i3c_sample) samples;
+  typedef i3c_transfer transfer_t;
+  uvm_analysis_port #(transfer_t) transfers;
+  uvm_analysis_port #(int unsigned) outstanding_ap;
+  bit in_reset=1;
+  int unsigned outstanding;
+  longint unsigned cycle_count;
+  protected transfer_t active_items[$];
+  protected uvm_phase current_phase;
+  function transfer_t begin_transfer(string label);
+    transfer_t item;
+    item=transfer_t::type_id::create(label);
+    item.start_cycle=cycle_count;
+    if(!outstanding) current_phase.raise_objection(this,"receiving");
+    active_items.push_back(item);
+    outstanding=active_items.size(); outstanding_ap.write(outstanding);
+    return item;
+  endfunction
+  virtual function void post_observe(transfer_t item);
+  endfunction
+  function void publish(transfer_t item);
+    int index;
+    index=-1;
+    foreach(active_items[j]) if(active_items[j]==item) begin index=j; break; end
+    if(index<0) return;
+    active_items.delete(index);
+    item.finished=$time; outstanding=active_items.size();
+    if(item.aborted_by_reset) item.reason="reset";
+    else if(item.malformed && !item.reason.len()) item.reason="framing";
+    post_observe(item);
+    if(cfg.trace_en) `uvm_info("OBSERVED",item.convert2string(),UVM_MEDIUM)
+    if(cfg.en_monitor_ap) transfers.write(item);
+    outstanding_ap.write(outstanding);
+    if(!outstanding) current_phase.drop_objection(this,"received");
+  endfunction
+  function void terminate_partial(bit reset,string reason="framing");
+    while(active_items.size()) begin
+      transfer_t partial;
+      partial=active_items[0]; partial.aborted_by_reset=reset; partial.malformed=!reset; partial.reason=reason;
+      publish(partial);
+    end
+    flush_decoder();
+  endfunction
   function new(string name,uvm_component parent);
-    super.new(name,parent); samples=new("samples",this);
+    super.new(name,parent); transfers=new("transfers",this);
+    outstanding_ap=new("outstanding_ap",this); samples=new("samples",this);
   endfunction
   task run_phase(uvm_phase phase);
     i3c_sample pkt;
+    current_phase=phase;
+    if(cfg.drain_time_ns) phase.phase_done.set_drain_time(this,cfg.drain_time_ns*1ns);
+    flush_decoder();
     forever begin
       @(cfg.vif.mon);
-      if(cfg.vif.mon.rst_n!==1) continue;
+      cycle_count++;
+      if(cfg.vif.mon.rst_n!==1) begin
+        if(!in_reset) terminate_partial(1);
+        in_reset=1; continue;
+      end
+      in_reset=0;
+      if(cfg.decode_limit && active_items.size() &&
+         cycle_count-active_items[0].start_cycle>=cfg.decode_limit)
+        terminate_partial(0,"timeout");
       pkt=i3c_sample::type_id::create("pkt");
       pkt.stamp=$time;
       pkt.scl=cfg.vif.mon.scl;
       pkt.sda_out=cfg.vif.mon.sda_out;
       pkt.sda_oe=cfg.vif.mon.sda_oe;
       pkt.sda_in=cfg.vif.mon.sda_in;
+      decode_step(pkt);
       samples.write(pkt);
     end
   endtask
+
+  transfer_t frame;
+  logic last_scl,last_sda;
+  logic [7:0] shift;
+  logic [9:0] prior_address;
+  bit prior_ten;
+  int count,octets,segment;
+  bit entering_hdr,ddr_mode;
+  logic [19:0] symbol;
+  int symbol_bits,exit_drops;
+  function void flush_decoder();
+    entering_hdr=0; ddr_mode=0; symbol_bits=0; exit_drops=0;
+    frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
+  endfunction
+
+  function void decode_ddr(i3c_sample p);
+    bit changed;
+    changed=p.scl!==last_scl;
+    if(p.scl===0 && last_scl===0 && last_sda===1 && p.sda_in===0) exit_drops++;
+    if(changed) exit_drops=0;
+    last_scl=p.scl; last_sda=p.sda_in;
+    if(exit_drops>=4) begin
+      if(frame!=null) begin
+        if(!frame.terminated && !frame.rejected && !frame.has_crc) frame.malformed=1;
+        publish(frame);
+      end
+      flush_decoder(); last_scl=0; last_sda=0; return;
+    end
+    if(!changed || frame==null || frame.has_crc || frame.rejected) return;
+    symbol[19-symbol_bits]=p.sda_in; symbol_bits++;
+    if(!octets) begin
+      if(symbol_bits==20) begin
+        frame.command=symbol[17:2]; frame.address=symbol[9:3];
+        frame.read_en=symbol[17]; frame.preambles.push_back(symbol[19:18]);
+        frame.parity.push_back(symbol[1:0]); frame.malformed=symbol[19:18]!==1;
+        octets=1; symbol_bits=0;
+      end
+      return;
+    end
+    if(symbol_bits==2) begin
+      frame.preambles.push_back(symbol[19:18]);
+      if(octets==1 && symbol[19:18]==3) frame.rejected=1;
+      if(octets>1 && symbol[19:18]==2) frame.terminated=1;
+    end
+    if(symbol_bits==12 && (symbol[19:18]==1 || frame.terminated)) begin
+      frame.has_crc=1; frame.token=symbol[17:14]; frame.crc=symbol[13:9];
+      return;
+    end
+    if(symbol_bits==20) begin
+      frame.words.push_back(symbol[17:2]); frame.parity.push_back(symbol[1:0]);
+      octets++; symbol_bits=0;
+    end
+  endfunction
+  function void decode_step(i3c_sample p);
+
+    bit start_seen,stop_seen,rise;
+    logic value;
+    if(ddr_mode) begin decode_ddr(p); return; end
+    if(entering_hdr && p.scl===0) begin
+      publish(frame);
+      frame=begin_transfer("hdr_ddr"); frame.hdr=1;
+      entering_hdr=0; ddr_mode=1; symbol_bits=0; octets=0;
+      last_scl=0; last_sda=p.sda_in; return;
+    end
+    value=p.sda_in;
+    rise=last_scl===0 && p.scl===1;
+    start_seen=last_scl===1 && p.scl===1 && last_sda===1 && value===0;
+    stop_seen=last_scl===1 && p.scl===1 && last_sda===0 && value===1;
+    last_scl=p.scl; last_sda=value;
+    if(start_seen || stop_seen) begin
+      if(frame!=null) begin
+        frame.repeated_end=start_seen;
+        frame.malformed=!octets || count>1;
+        prior_address=frame.address; prior_ten=frame.ten_bit;
+        publish(frame); frame=null; segment++;
+      end
+      if(stop_seen) begin prior_ten=0; segment=0; return; end
+      frame=begin_transfer("segment"); frame.segment=segment;
+      frame.restarted=segment!=0; count=0; octets=0; shift=0; return;
+    end
+    if(frame==null || !rise) return;
+    if(count<8) begin shift[7-count]=value; count++; return; end
+    if(!octets) begin
+      frame.header=shift; frame.read_en=shift[0]; frame.header_ack=!value;
+      frame.address=shift[7:1];
+      frame.ten_bit=0 && shift[7:3]==5'b11110;
+      if(frame.ten_bit && shift[0] && prior_ten) frame.address=prior_address;
+    end else if(octets==1 && frame.ten_bit && !frame.read_en) begin
+      frame.address={frame.header[2:1],shift}; frame.header_ack&=!value;
+    end else begin
+      frame.words.push_back(shift); frame.ninth.push_back(value);
+      if(frame.header==8'hfc && octets==1 && shift==8'h20 && frame.header_ack===1)
+        entering_hdr=1;
+    end
+    octets++; count=0;
+  endfunction
 endclass

@@ -33,5 +33,7 @@
   "advanced_modes": "HDR-DDR preamble ownership and early termination",
   "combinations": "ENDXFER configuration with bounded HDR-DDR flow control",
   "peer_features": "I3C target capability, ENDXFER and HDR-DDR responses",
-  "peer_constraints": "Use pull-ups and matching flow-control capabilities. A read needs a queued payload."
+  "peer_constraints": "Use pull-ups and matching flow-control capabilities. A read needs a queued payload.",
+  "decoder": "SDR segments and HDR-DDR symbols",
+  "decoder_config": "Sample resolved SDA often enough to see all DDR edges and exit transitions. CRC and parity fields contain observed bits."
 }
