@@ -132,4 +132,25 @@ interface i3c_responder_if  (
       reset_epoch++;
     end
   endtask
+task automatic hot_join(output bit accepted);
+  bit [7:0] h;
+  accepted=0; if(assigned) return;
+  h=8'h04; wait(scl && sda); sda_out=0; sda_oe=1;
+  for(int j=7;j>=0;j--) begin
+    @(negedge scl); sda_oe=!h[j]; @(posedge scl);
+    if(h[j] && !sda) begin sda_oe=0; return; end
+  end
+  @(negedge scl); sda_oe=0; @(posedge scl); accepted=sda===0;
+endtask
+task automatic send_ibi(input byte unsigned payload[$],output bit accepted);
+  request_ibi(accepted); if(!accepted) return;
+  foreach(payload[i]) begin
+    for(int j=7;j>=0;j--) begin
+      @(negedge scl); sda_out=payload[i][j]; sda_oe=1; @(posedge scl);
+    end
+    @(negedge scl); sda_out=0; sda_oe=i+1==payload.size();
+    @(posedge scl); if(!sda) break;
+  end
+  @(negedge scl); sda_oe=0;
+endtask
 endinterface

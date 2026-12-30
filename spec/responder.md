@@ -22,11 +22,15 @@ Set PID, BCR and DCR before ENTDAA. Broadcast RSTDAA clears the assigned flag. D
 
 ## Limits
 
-No HDR modes, multi-lane transfers or hot-join policy. External pull-ups required. This source has no qualification evidence. It is stimulus and observation infrastructure. An external independent RTL implementation remains necessary for qualification.
-
+The caller selects preamble/turnaround timing, lane assignment, HDR entry and exit policy and mixed-bus retry scheduling. No automatic HDR mode negotiation. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
 Call assign_addresses with available addresses and inspect returned identities. ccc_write takes a command, destination and byte queue. hdr_ddr_edges expects already framed bits and returns raw samples.
 
 Use standalone interface tasks only with the corresponding driver quiescent, reset released and an external timeout. Do not run a second service loop on the same pins.
+
+
+## Extended profile
+
+[HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads](extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.

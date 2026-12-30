@@ -21,4 +21,9 @@ The initial single-role scope is extended below. This is an unqualified source e
 
 SDR target, dynamic addressing, direct write CCC, IBI arbitration and raw HDR-DDR edges. Call assign_addresses with available addresses and inspect returned identities. ccc_write takes a command, destination and byte queue. hdr_ddr_edges expects already framed bits and returns raw samples.
 
-No complete HDR framing/CRC, multi-lane HDR, hot join, IBI payload service or mixed-bus arbitration. See [responder usage](responder.md).
+The caller selects preamble/turnaround timing, lane assignment, HDR entry and exit policy and mixed-bus retry scheduling. No automatic HDR mode negotiation. See [responder usage](responder.md).
+
+
+## Extended profile
+
+[HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads](extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.

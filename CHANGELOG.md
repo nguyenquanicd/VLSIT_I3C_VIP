@@ -10,3 +10,8 @@ SDR private multi-byte writes, assigned-address reads with T-bit termination, br
 ## Responder extension
 
 Dynamic address assignment participant, SDR private access, broadcast and direct CCC selection and IBI request. [Integration and limitations](spec/responder.md). Verification deferred.
+
+
+## Unreleased extended profile
+
+HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads. See [integration notes](spec/extensions.md).
