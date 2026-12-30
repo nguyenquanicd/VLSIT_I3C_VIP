@@ -20,3 +20,8 @@ HDR-DDR framing, CRC5, multi-lane transport, hot join and IBI payloads. See [int
 ## Capability discovery, fixed-length HDR-DDR and lane mapping
 
 See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.
+
+
+## HDR-DDR preamble ownership and early termination
+
+See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.

@@ -21,7 +21,7 @@ The initial single-role scope is extended below. This is an unqualified source e
 
 SDR target, dynamic addressing, direct write CCC, IBI arbitration and raw HDR-DDR edges. Call assign_addresses with available addresses and inspect returned identities. ccc_write takes a command, destination and byte queue. hdr_ddr_edges expects already framed bits and returns raw samples.
 
-Uses default write preamble without optional ACK. Variable-length aborts and target-specific turnaround require the edge API. See [responder usage](responder.md).
+Configure ENDXFER and bus pull-ups for the target before requesting flow control. max_read bounds the receive buffer. See the [MIPI flow control FAQ](https://www.mipi.org/resources/I3C-frequently-asked-questions). See [responder usage](responder.md).
 
 
 ## Extended profile
@@ -32,3 +32,8 @@ Uses default write preamble without optional ACK. Variable-length aborts and tar
 ## Capability discovery, fixed-length HDR-DDR and lane mapping
 
 See the [profile API and configuration](profiles.md). Runtime qualification is deferred.
+
+
+## HDR-DDR preamble ownership and early termination
+
+See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.

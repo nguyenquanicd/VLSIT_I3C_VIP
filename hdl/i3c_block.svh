@@ -251,3 +251,85 @@ task automatic managed_ddr(input byte unsigned opcode,input bit[6:0] address,
   end
   hdr_exit();
 endtask
+
+
+// One clock transition. Release SDA on peer-owned edges, including open-drain decisions.
+int unsigned ddr_setup_ticks=1,ddr_hold_ticks=1;
+task automatic flow_edge(input bit drive,value,output logic sampled);
+  sda_oe=drive; sda_out=value;
+  repeat(ddr_setup_ticks) tick();
+  scl=!scl; sampled=sda_in;
+  repeat(ddr_hold_ticks) tick();
+endtask
+// Match flags to ENDXFER settings already negotiated with this target.
+task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
+    input bit write_ack,early,crc_after_stop,input int unsigned max_read,
+    inout bit[15:0] data[$],output int unsigned transferred,status);
+  bit ack,rd,supported,abort_now;
+  bit [7:0] enter_cmd;
+  bit [15:0] w;
+  bit [19:0] symbol;
+  bit [4:0] crc;
+  logic sample,first,second;
+  logic [17:0] raw;
+  logic [9:0] trailer;
+  rd=opcode[7]; transferred=0; status=4;
+  if((rd && !max_read) || (!rd && !data.size()) || !ddr_setup_ticks || !ddr_hold_ticks) return;
+  if(!capabilities.exists(address)) begin
+    discover_hdr(address,supported); if(!supported) return;
+  end
+  if(!capabilities[address][0]) return;
+  retry_header('hfc,4,ack); if(!ack) return;
+  enter_cmd='h20;
+  for(int i=7;i>=0;i--) sdr(enter_cmd[i],1);
+  sdr(~^enter_cmd,1);
+  w={opcode,address,1'b0}; w[0]=^(w&16'h5554);
+  symbol={2'b01,w,hdr_parity(w)}; crc=hdr_crc(31,w);
+  for(int i=19;i>=0;i--) flow_edge(1,symbol[i],sample);
+  status=0;
+  if(rd) data.delete();
+  forever begin
+    if(!rd && transferred==data.size()) begin
+      flow_edge(1,0,sample); flow_edge(1,1,sample); break;
+    end
+    flow_edge(!rd || !transferred,1,first);
+    if(first===0 && rd && transferred) begin
+      flow_edge(0,0,second); if(second!==1) status=1;
+      break;
+    end
+    if(first!==1) begin status=5; break; end
+    if(!transferred) begin
+      flow_edge(!rd && !write_ack,0,second);
+      if(second!==0) begin status=second===1?6:5; break; end
+    end else if(rd) begin
+      abort_now=transferred>=max_read;
+      flow_edge(abort_now,0,second);
+      if(abort_now) begin status=7; break; end
+      if(second!==1) begin status=5; break; end
+    end else begin
+      flow_edge(!early,1,second);
+      if(second===0) begin status=7; break; end
+      if(second!==1) begin status=5; break; end
+    end
+    if(rd) begin
+      for(int j=17;j>=0;j--) flow_edge(0,0,raw[j]);
+      w=raw[17:2];
+      if($isunknown(raw) || raw[1:0]!==hdr_parity(w)) begin status=2; break; end
+      data.push_back(w);
+    end else begin
+      w=data[transferred]; raw={w,hdr_parity(w)};
+      for(int j=17;j>=0;j--) flow_edge(1,raw[j],sample);
+    end
+    crc=hdr_crc(crc,w); transferred++;
+  end
+  if(status==0 || (status==7 && crc_after_stop)) begin
+    trailer={4'hc,crc,1'b1};
+    for(int j=9;j>=0;j--) begin
+      bit drive;
+      drive=!rd || (status==7 && j>=6);
+      flow_edge(drive,trailer[j],sample);
+      if(!drive && sample!==trailer[j]) status=3;
+    end
+  end
+  hdr_exit();
+endtask
