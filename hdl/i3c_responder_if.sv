@@ -58,12 +58,94 @@ interface i3c_responder_if  (
     sda_out=0; sda_oe=0; direct_pending=0;
   endtask
 
+
+  bit enable_hdr=0,write_ack=0,reject_next=0,crc_on_abort=0;
+  byte unsigned staged_setting,active_setting,defining_byte;
+  int unsigned write_limit=0;
+  function automatic logic [1:0] ddr_parity(logic [15:0] word_value);
+    return {^(word_value&16'haaaa),~^(word_value&16'h5555)};
+  endfunction
+  function automatic logic [4:0] ddr_crc(logic [4:0] crc,logic [15:0] word_value);
+    for(int i=15;i>=0;i--) begin
+      logic feedback;
+      feedback=crc[4]^word_value[i]; crc<<=1; if(feedback) crc^=5'h05;
+    end
+    return crc;
+  endfunction
+  task automatic edge_bit(input bit drive,input logic value,output logic sample);
+    sda_out=value; sda_oe=drive;
+    @(scl); sample=sda; #1ps;
+  endtask
+  task automatic hdr_target();
+    packet q,r;
+    logic [19:0] cmd;
+    logic [17:0] word_bits;
+    logic [9:0] trailer;
+    logic first,second,v;
+    logic [4:0] crc;
+    bit rd,terminated;
+    q=new();
+    for(int i=19;i>=0;i--) edge_bit(0,0,cmd[i]);
+    if(!assigned || cmd[9:3]!==dynamic_addr) begin
+      // Stay in HDR until the exit detector sees the four SDA drops.
+      wait(1'b0);
+    end
+    rd=cmd[17]; q.meta=cmd[17:10]; q.address=dynamic_addr; q.write=!rd;
+    if(cmd[19:18]!==1 || cmd[1:0]!==ddr_parity(cmd[17:2]) || cmd[0]!==1 ||
+       $isunknown(cmd)) q.code=2;
+    crc=ddr_crc(31,cmd[17:2]);
+    if(rd) next_reply(r);
+    edge_bit(0,0,first);
+    if((rd || write_ack) && (reject_next || q.code || (rd && !r.data.size()))) begin
+      reject_next=0; edge_bit(0,0,v); q.code=6; requests.put(q); return;
+    end
+    edge_bit(rd || write_ack,0,second);
+    if(first!==1 || second!==0) q.code=1;
+    if(rd) begin
+      foreach(r.data[k]) begin
+        if(k) begin
+          edge_bit(1,1,v); edge_bit(0,0,second);
+          if(second===0) begin terminated=1; break; end
+        end
+        word_bits={r.data[k][15:0],ddr_parity(r.data[k][15:0])};
+        for(int j=17;j>=0;j--) edge_bit(1,word_bits[j],v);
+        crc=ddr_crc(crc,r.data[k][15:0]); q.data.push_back(r.data[k][15:0]);
+      end
+      if(!terminated) begin edge_bit(1,0,v); edge_bit(1,1,v); end
+      if(!terminated || crc_on_abort) begin
+        trailer={4'hc,crc,1'b1};
+        for(int j=9;j>=0;j--) begin
+          edge_bit(!terminated || j<6,trailer[j],v);
+          if(terminated && j>=6 && v!==trailer[j]) q.code=3;
+        end
+      end
+    end else begin
+      forever begin
+        for(int j=17;j>=0;j--) edge_bit(0,0,word_bits[j]);
+        if($isunknown(word_bits) || word_bits[1:0]!==ddr_parity(word_bits[17:2])) q.code=2;
+        crc=ddr_crc(crc,word_bits[17:2]); q.data.push_back(word_bits[17:2]);
+        edge_bit(0,0,first);
+        terminated=first && write_limit && q.data.size()>=write_limit;
+        edge_bit(terminated,0,second);
+        if(!first || terminated) break;
+        if(second!==1) q.code=1;
+      end
+      if(!terminated || crc_on_abort) begin
+        for(int j=9;j>=0;j--) edge_bit(0,0,trailer[j]);
+        if(trailer!=={4'hc,crc,1'b1}) q.code=3;
+      end
+    end
+    sda_oe=0; q.count=q.data.size();
+    if(terminated && !q.code) q.code=7;
+    requests.put(q);
+  endtask
   task automatic respond();
     packet q,r;
     do @(negedge sda); while(scl!==1);
     forever begin
       logic [7:0] h,v;
-      bit restart;
+      bit restart,enter_hdr;
+      enter_hdr=0;
       q=new(); restart=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
       if(!(h[7:1]==7'h7e || (assigned && h[7:1]==dynamic_addr))) begin @(negedge scl); return; end
@@ -87,7 +169,11 @@ interface i3c_responder_if  (
       fork
         begin
           if(h[0]) begin
-            next_reply(r);
+            if(enable_hdr && q.meta==8'he0) begin
+              r=new(); r.data.push_back(1);
+            end else if(enable_hdr && q.meta==8'h92 && defining_byte=='hf7) begin
+              r=new(); r.data.push_back(active_setting);
+            end else next_reply(r);
             foreach(r.data[i]) begin
               sda_oe=1;
               for(int j=7;j>=0;j--) begin sda_out=r.data[i][j]; @(posedge scl); @(negedge scl); end
@@ -99,13 +185,25 @@ interface i3c_responder_if  (
             read_byte(v); @(posedge scl);
             if(sda!==~^v) q.code=2;
             q.data.push_back(v);
+            if(enable_hdr && h==8'hfc && q.data.size()==2) defining_byte=v;
+            if(enable_hdr && ((q.meta==8'h92 && q.data.size()==1) ||
+               (h==8'hfc && ccc=='h12 && q.data.size()==3)) && !q.code) begin
+              if(defining_byte=='hf7) staged_setting=v;
+              if(defining_byte=='haa && v=='haa) begin
+                active_setting=staged_setting;
+                crc_on_abort=active_setting[7:6]==1;
+              end
+            end
             if(h==8'hfc && q.data.size()==1) begin
               ccc=v; direct_pending=v[7];
+              if(enable_hdr && v==8'h20 && !q.code) begin
+                @(negedge scl); enter_hdr=1; break;
+              end
               if(v==8'h07 && !assigned) daa=1;
               if(v==8'h06) begin assigned=0; daa=0; end
             end
           end
-          wait(1'b0);
+          if(!enter_hdr) wait(1'b0);
         end
         begin
           forever begin @(sda); if(scl===1) begin restart=!sda; break; end end
@@ -113,6 +211,23 @@ interface i3c_responder_if  (
       join_any
       disable fork;
       sda_oe=0; requests.put(q);
+      if(enter_hdr) begin
+        fork
+          hdr_target();
+          begin
+            int drops;
+            drops=0;
+            while(drops<4) begin
+              @(negedge sda or posedge scl);
+              if(scl===1) drops=0; else drops++;
+            end
+          end
+        join_any
+        disable fork;
+        sda_oe=0;
+        // A short or rejected command may finish before the exit pattern.
+        wait(scl===1 && sda===1); return;
+      end
       if(!restart) begin direct_pending=0; return; end
     end
   endtask

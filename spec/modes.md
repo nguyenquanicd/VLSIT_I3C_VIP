@@ -24,3 +24,8 @@ Design reference — MIPI I3C Basic 1.2, HDR-DDR, Hot-Join and IBI. Runtime qual
 ## ENDXFER configuration with bounded HDR-DDR flow control
 
 See the [combined mode API](combinations.md). Runtime qualification is deferred.
+
+
+## I3C target capability, ENDXFER and HDR-DDR responses
+
+See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
