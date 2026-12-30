@@ -21,6 +21,10 @@ class i3c_responder extends uvm_component;
   function void post_key(input bit [63:0] k,input i3c_responder_pkg::packet response);
     vif.post_key(k,response);
   endfunction
+  function bit queue_event(input bit hot,input byte unsigned payload[$],
+                           input int unsigned retries=0);
+    return vif.queue_event(hot,payload,retries);
+  endfunction
   task run_phase(uvm_phase phase);
     i3c_responder_pkg::packet p;
     fork

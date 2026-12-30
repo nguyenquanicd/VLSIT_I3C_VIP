@@ -19,3 +19,7 @@ See [combined transfers](combinations.md), [advanced modes](modes.md), [profile 
 ## Status
 
 Design reference — MIPI I3C Basic 1.2, HDR-DDR, Hot-Join and IBI. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+## Target events
+
+See [queued IBI, Hot-Join and early read termination](events.md).

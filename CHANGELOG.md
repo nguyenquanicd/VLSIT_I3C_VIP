@@ -69,3 +69,7 @@ See [response policy and reset behavior](spec/responder.md).
 ## Device discovery
 
 [Handle multiple ENTDAA targets, directed address changes and identity reads](spec/discovery.md).
+
+## Target events
+
+See [queued IBI, Hot-Join and early read termination](spec/events.md).

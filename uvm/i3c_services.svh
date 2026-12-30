@@ -529,3 +529,56 @@ class i3c_set_dynamic_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_set_dynamic_cmd) i3c_set_dynamic_seq;
+
+class i3c_receive_event_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_receive_event_cmd)
+  bit [127:0] p_allowed; // input
+  bit [127:0] p_with_data; // input
+  bit p_allow_join; // input
+  int unsigned p_max_bytes; // input
+  int unsigned p_budget; // input
+  logic [7:0] p_header; // output
+  logic [7:0] p_payload[$]; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_receive_event_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_receive_event_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_allowed=src.p_allowed;
+    p_with_data=src.p_with_data;
+    p_allow_join=src.p_allow_join;
+    p_max_bytes=src.p_max_bytes;
+    p_budget=src.p_budget;
+    p_header=src.p_header;
+    p_payload=src.p_payload;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_receive_event_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_allowed!==other.p_allowed) return 0;
+    if(p_with_data!==other.p_with_data) return 0;
+    if(p_allow_join!==other.p_allow_join) return 0;
+    if(p_max_bytes!==other.p_max_bytes) return 0;
+    if(p_budget!==other.p_budget) return 0;
+    if(p_header!==other.p_header) return 0;
+    if(p_payload!==other.p_payload) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.receive_event(p_allowed,
+      p_with_data,
+      p_allow_join,
+      p_max_bytes,
+      p_budget,
+      p_header,
+      p_payload,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_receive_event_cmd) i3c_receive_event_seq;

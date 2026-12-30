@@ -273,6 +273,121 @@ endfunction
     end
   endtask
 
+  // Single owner for normal target traffic and queued target requests.
+  typedef struct {
+    bit hot;
+    byte unsigned payload[$];
+    int unsigned retries,attempts;
+  } event_request_t;
+  event_request_t event_queue[$];
+  bit event_busy;
+  int unsigned free_ticks=3,event_budget=0;
+  longint unsigned event_timeouts;
+  longint unsigned arbitration_losses,event_nacks,accepted_events;
+  always @(sda or negedge rst_n) begin
+    if(rst_n!==1) event_busy=0;
+    else if(scl===1 && !$isunknown(sda)) event_busy=!sda;
+  end
+
+  function automatic bit queue_event(input bit hot,input byte unsigned payload[$],
+                                     input int unsigned retries=0);
+    event_request_t e;
+    if((hot && payload.size()) || hot==assigned) return 0;
+    e.hot=hot; e.payload=payload; e.retries=retries; e.attempts=0;
+    event_queue.push_back(e); return 1;
+  endfunction
+
+  task automatic await_event();
+    int unsigned stable;
+    stable=0;
+    forever begin
+      @(posedge clk);
+      while(event_queue.size() && event_queue[0].hot==assigned)
+        void'(event_queue.pop_front());
+      if(!event_queue.size() || event_busy || scl!==1 || sda!==1 ||
+         event_queue[0].hot==assigned || (!event_queue[0].hot && !legal_da(dynamic_addr))) begin
+        stable=0; continue;
+      end
+      stable++;
+      if(stable>=(free_ticks?free_ticks:1)) return;
+    end
+  endtask
+
+  task automatic emit_event();
+    packet notice;
+    event_request_t e;
+    bit [7:0] h;
+    bit lost,ack;
+    e=event_queue[0]; e.attempts++;
+    h=e.hot?8'h04:{dynamic_addr,1'b1};
+    notice=new(); notice.address=h[7:1]; notice.meta={24'h800000,h};
+    notice.id=e.attempts; notice.write=e.hot;
+    // Sample all contenders on the same reference edge before asserting SDA.
+    #1ps;
+    sda_out=0; sda_oe=1;
+    for(int j=7;j>=0;j--) begin
+      @(negedge scl); sda_oe=!h[j]; @(posedge scl);
+      if(sda!==h[j]) begin lost=1; sda_oe=0; break; end
+    end
+    if(lost) begin
+      arbitration_losses++; notice.code=3;
+    end else begin
+      @(negedge scl); sda_oe=0; @(posedge scl); ack=sda===0;
+      if(!ack) begin event_nacks++; notice.code=2; end
+      else begin
+        accepted_events++;
+        @(negedge scl);
+        foreach(e.payload[i]) begin
+          bit last;
+          last=i+1==e.payload.size();
+          for(int j=7;j>=0;j--) begin
+            sda_oe=1; sda_out=e.payload[i][j]; @(posedge scl); @(negedge scl);
+          end
+          notice.data.push_back(e.payload[i]); notice.count++;
+          sda_out=0; sda_oe=last;
+          @(posedge scl); @(negedge scl);
+          if(!last && sda!==1) begin notice.code=4; break; end
+          sda_oe=0;
+        end
+      end
+    end
+    sda_oe=0; sda_out=0;
+    if(!ack && e.attempts<=e.retries) event_queue[0]=e;
+    else void'(event_queue.pop_front());
+    notify_request(notice);
+  endtask
+
+  task automatic serve_one();
+    bit claim;
+    fork
+      respond();
+      begin await_event(); claim=1; end
+    join_any
+    disable fork;
+    if(claim) begin
+      if(!event_budget) emit_event();
+      else begin
+        bit finished;
+        fork
+          begin emit_event(); finished=1; end
+          repeat(event_budget) @(posedge clk);
+        join_any
+        disable fork;
+        if(!finished) begin
+          packet q;
+          event_request_t abandoned;
+          sda_oe=0; sda_out=0;
+          abandoned=event_queue.pop_front();
+          event_timeouts++;
+          q=new(); q.address=abandoned.hot?7'h02:dynamic_addr;
+          q.meta={24'h800000,q.address[6:0],!abandoned.hot};
+          q.code=5; q.id=abandoned.attempts+1; q.write=abandoned.hot;
+          notify_request(q);
+        end
+      end
+    end
+  endtask
+
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
     running=1;
@@ -280,12 +395,13 @@ endfunction
     forever begin
       wait(rst_n===1);
       fork
-        begin forever respond(); end
+        begin forever serve_one(); end
         wait(rst_n!==1);
       join_any
       disable fork;
       idle();
-      daa=0; assigned=0; dynamic_addr=0;
+      daa=0; assigned=0; dynamic_addr=0; event_queue.delete();
+      arbitration_losses=0; event_nacks=0; accepted_events=0; event_timeouts=0;
       reset_epoch++;
       if(flush_on_reset) discard_queued();
     end
@@ -304,12 +420,14 @@ task automatic send_ibi(input byte unsigned payload[$],output bit accepted);
   request_ibi(accepted); if(!accepted) return;
   foreach(payload[i]) begin
     for(int j=7;j>=0;j--) begin
-      @(negedge scl); sda_out=payload[i][j]; sda_oe=1; @(posedge scl);
+      if(i==0 || j!=7) @(negedge scl);
+      sda_out=payload[i][j]; sda_oe=1; @(posedge scl);
     end
     @(negedge scl); sda_out=0; sda_oe=i+1==payload.size();
-    @(posedge scl); if(!sda) break;
+    @(posedge scl); @(negedge scl);
+    if(sda!==1 || i+1==payload.size()) begin sda_oe=0; return; end
   end
-  @(negedge scl); sda_oe=0;
+  sda_oe=0;
 endtask
 
   longint unsigned last_ticket=0;

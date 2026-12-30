@@ -229,21 +229,66 @@ task automatic arbitrate_sdr(input byte unsigned header,output bit won);
   end
   sda_oe=0; won=1;
 endtask
-task automatic accept_event(input bit accept,input int unsigned max_bytes,
-   output bit[7:0] header,output logic[7:0] payload[$]);
+task automatic event_frame(input bit [127:0] allowed,with_data,
+    input bit allow_join,input int unsigned max_bytes,
+    output logic [7:0] header,output logic [7:0] payload[$],output int unsigned status);
   logic [7:0] value;
-  bit more_bytes;
-  payload.delete(); scl=1; sda_oe=0; wait(sda_in===0); tick(); scl=0;
+  bit accept,read_data;
+  payload.delete(); header='x; status=0;
+  scl=1; sda_oe=0; wait(sda_in===0); tick(); scl=0;
   for(int j=7;j>=0;j--) begin tick(); scl=1; tick(); header[j]=sda_in; scl=0; end
+  if($isunknown(header)) status=5;
+  else if(header==8'h04) accept=allow_join;
+  else if(header[0] && legal_da(header[7:1])) begin
+    read_data=with_data[header[7:1]];
+    accept=allowed[header[7:1]] && (!read_data || max_bytes!=0);
+  end
+  if(!accept && !status) status=2;
   sda_oe=accept; sda_out=0; tick(); scl=1; tick(); scl=0; sda_oe=0;
-  if(accept && header[0]) repeat(max_bytes) begin
+  if(accept && read_data) repeat(max_bytes) begin
     for(int j=7;j>=0;j--) begin tick(); scl=1; tick(); value[j]=sda_in; scl=0; end
-    payload.push_back(value); tick(); scl=1; tick(); more_bytes=sda_in===1; scl=0;
-    if(!more_bytes) break;
+    payload.push_back(value);
+    if($isunknown(value)) status=5;
+    tick(); scl=1; tick();
+    if(sda_in!==1) begin
+      if(sda_in!==0) status=5;
+      scl=0; break;
+    end
+    if(payload.size()==max_bytes || status) begin
+      // Take over an open T bit before the falling edge, then issue STOP.
+      sda_out=0; sda_oe=1; tick(); scl=0;
+      if(!status) status=4;
+      break;
+    end
+    scl=0;
   end
   stop_bus();
 endtask
 
+task automatic receive_event(input bit [127:0] allowed,with_data,input bit allow_join,
+    input int unsigned max_bytes,budget,output logic [7:0] header,
+    output logic [7:0] payload[$],output int unsigned status);
+  bit done;
+  status=1; header='x; payload.delete();
+  if(!budget) return;
+  fork begin
+    fork
+      begin event_frame(allowed,with_data,allow_join,max_bytes,header,payload,status); done=1; end
+      repeat(budget) sample_edge();
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done) begin idle(); status=rst_n===1?3:6; end
+endtask
+
+task automatic accept_event(input bit accept,input int unsigned max_bytes,
+   output bit[7:0] header,output logic[7:0] payload[$]);
+  logic [7:0] sampled;
+  int unsigned ignored;
+  event_frame({128{accept}},{128{max_bytes!=0}},accept,max_bytes,sampled,payload,ignored);
+  header=sampled;
+endtask
 
 bit [7:0] capabilities[bit[6:0]];
 task automatic retry_header(input byte unsigned h,input int unsigned attempts,output bit ack);

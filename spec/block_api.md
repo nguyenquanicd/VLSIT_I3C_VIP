@@ -47,3 +47,7 @@ See the [combined mode API](combinations.md). Runtime qualification is deferred.
 ## I3C target capability, ENDXFER and HDR-DDR responses
 
 See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
+
+## Target events
+
+See [queued IBI, Hot-Join and early read termination](events.md).

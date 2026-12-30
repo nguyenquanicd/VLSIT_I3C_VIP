@@ -70,3 +70,7 @@ Each observation is a packet snapshot with a monotonically increasing ticket and
 ## Device discovery
 
 [Handle multiple ENTDAA targets, directed address changes and identity reads](discovery.md).
+
+## Target events
+
+See [queued IBI, Hot-Join and early read termination](events.md).

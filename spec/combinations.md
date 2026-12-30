@@ -24,3 +24,7 @@ Design reference — MIPI I3C Basic 1.2, HDR-DDR, Hot-Join and IBI. Runtime qual
 ## I3C target capability, ENDXFER and HDR-DDR responses
 
 See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
+
+## Target events
+
+See [queued IBI, Hot-Join and early read termination](events.md).
