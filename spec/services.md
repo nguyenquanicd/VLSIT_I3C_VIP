@@ -41,3 +41,7 @@ Runtime qualification remains deferred.
 ## Target events
 
 See [queued IBI, Hot-Join and early read termination](events.md).
+
+## Controller arbitration
+
+See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).

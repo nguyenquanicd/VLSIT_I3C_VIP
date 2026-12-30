@@ -37,4 +37,8 @@ Use receive_event or i3c_receive_event_seq. Set allowed and with_data independen
 
 budget bounds the complete event including waiting for START. Set the outer driver watchdog higher. Status 0 means complete, 1 invalid budget, 2 rejected header, 3 timeout, 4 early termination, 5 unknown sample and 6 direct interface reset. Preserve the returned payload prefix on status 4. Each call receives one event. Schedule further calls for retries or other contenders.
 
-The service expects an event receive window. It does not arbitrate simultaneous ordinary controller commands against a target START. Functional qualification is pending.
+The service expects an event receive window. Use arbitrated_sdr to handle a target START while issuing a private SDR command. Functional qualification is pending.
+
+## Controller arbitration
+
+See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).

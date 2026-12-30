@@ -218,25 +218,49 @@ task automatic hdr_decode(input bit edges[$],output bit [15:0] command,
   for(int i=0;i<12;i++) trailer[11-i]=edges[edges.size()-12+i];
   status=trailer=={2'b01,4'hc,crc,1'b1}?0:3;
 endtask
-task automatic arbitrate_sdr(input byte unsigned header,output bit won);
-  won=0; sda_oe=0; scl=1; tick();
-  if(!sda_in) return;
-  sda_out=0; sda_oe=1; tick(); scl=0;
+// Keep generating SCL after losing arbitration. The sampled prefix belongs
+// to the winner and cannot be discarded or clocked a second time.
+task automatic resolve_header(input byte unsigned proposed,
+    output logic [7:0] observed,output bit won,output int unsigned loss_bit);
+  sda_oe=0; sda_out=0; scl=1; tick();
+  won=sda_in===1; loss_bit=won?9:8;
+  sda_oe=won; tick(); scl=0;
   for(int i=7;i>=0;i--) begin
-    sda_oe=!header[i]; tick(); scl=1; tick();
-    if(header[i] && sda_in!==1) begin sda_oe=0; return; end
+    sda_oe=won && !proposed[i]; tick(); scl=1; tick();
+    observed[i]=sda_in;
+    if(won && observed[i]!==proposed[i]) begin
+      won=0; loss_bit=i;
+    end
     scl=0;
   end
-  sda_oe=0; won=1;
+  sda_oe=0;
 endtask
+
+task automatic arbitrate_sdr(input byte unsigned header,output bit won);
+  logic [7:0] actual;
+  int unsigned loss;
+  resolve_header(header,actual,won,loss);
+  // The header-only API has no event policy. NACK the winning request
+  // before releasing the bus so retry_header never leaves an event hanging.
+  if(!won) begin
+    tick(); scl=1; tick(); scl=0; stop_bus();
+  end
+endtask
+
 task automatic event_frame(input bit [127:0] allowed,with_data,
     input bit allow_join,input int unsigned max_bytes,
     output logic [7:0] header,output logic [7:0] payload[$],output int unsigned status);
-  logic [7:0] value;
-  bit accept,read_data;
-  payload.delete(); header='x; status=0;
   scl=1; sda_oe=0; wait(sda_in===0); tick(); scl=0;
   for(int j=7;j>=0;j--) begin tick(); scl=1; tick(); header[j]=sda_in; scl=0; end
+  event_tail(allowed,with_data,allow_join,max_bytes,header,payload,status);
+endtask
+
+task automatic event_tail(input bit [127:0] allowed,with_data,
+    input bit allow_join,input int unsigned max_bytes,input logic [7:0] header,
+    output logic [7:0] payload[$],output int unsigned status);
+  logic [7:0] value;
+  bit accept,read_data;
+  payload.delete(); status=0;
   if($isunknown(header)) status=5;
   else if(header==8'h04) accept=allow_join;
   else if(header[0] && legal_da(header[7:1])) begin
@@ -494,4 +518,78 @@ task automatic configured_ddr(input byte unsigned opcode,input bit[6:0] address,
     if(!ok) begin count=0; status=8; return; end
   end
   flow_ddr(opcode,address,write_ack,early,setting[7:6]==1,max_read,words,count,status);
+endtask
+
+
+// A broadcast arbitration header protects both private SDR directions.
+// No private payload is issued until the controller has won the bus.
+task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
+    input logic [7:0] outgoing[$],input int unsigned read_count,
+    input bit [127:0] allowed,with_data,input bit allow_join,
+    input int unsigned max_bytes,attempts,budget,
+    output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
+    output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
+    output int unsigned transferred,status);
+  bit done;
+  incoming.delete(); event_headers.delete(); event_bytes.delete();
+  event_lengths.delete(); event_codes.delete(); loss_bits.delete();
+  transferred=0; status=1;
+  if(!attempts || !budget || !legal_da(dest) ||
+     (rd && (!read_count || outgoing.size())) ||
+     (!rd && (read_count || !outgoing.size()))) return;
+  foreach(outgoing[i]) if($isunknown(outgoing[i])) return;
+  status=7;
+  fork begin
+    fork
+      begin
+        repeat(attempts) begin
+          logic [7:0] header,bytes_q[$];
+          bit won,ack;
+          int unsigned loss,code;
+          resolve_header(8'hfc,header,won,loss);
+          if(!won) begin
+            event_tail(allowed,with_data,allow_join,max_bytes,header,bytes_q,code);
+            event_headers.push_back(header); event_lengths.push_back(bytes_q.size());
+            event_codes.push_back(code); loss_bits.push_back(loss);
+            foreach(bytes_q[j]) event_bytes.push_back(bytes_q[j]);
+            if(code==5) begin status=5; break; end
+            continue;
+          end
+          tick(); scl=1; tick(); ack=sda_in===0; scl=0;
+          if(!ack) begin stop_bus(); status=2; break; end
+          start_header({dest,rd},ack);
+          if(!ack) begin stop_bus(); status=2; break; end
+          status=0;
+          if(rd) begin
+            repeat(read_count) begin
+              logic [7:0] value;
+              logic more_data;
+              for(int k=7;k>=0;k--) begin
+                tick(); scl=1; tick(); value[k]=sda_in; scl=0;
+              end
+              tick(); scl=1; tick(); more_data=sda_in;
+              incoming.push_back(value); transferred++;
+              if($isunknown({value,more_data})) status=5;
+              if(more_data!==1 || transferred==read_count || status) begin
+                sda_out=0; sda_oe=1; tick(); scl=0; break;
+              end
+              scl=0;
+            end
+          end else begin
+            foreach(outgoing[j]) begin
+              for(int k=7;k>=0;k--) sdr(outgoing[j][k],1);
+              sdr(~^outgoing[j],1); transferred++;
+            end
+          end
+          stop_bus();
+          break;
+        end
+        done=1;
+      end
+      repeat(budget) sample_edge();
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done) begin idle(); status=rst_n===1?3:6; end
 endtask

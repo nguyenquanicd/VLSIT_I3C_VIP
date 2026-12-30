@@ -73,3 +73,7 @@ See [response policy and reset behavior](spec/responder.md).
 ## Target events
 
 See [queued IBI, Hot-Join and early read termination](spec/events.md).
+
+## Controller arbitration
+
+See [private SDR transfers with pending IBI or Hot-Join](spec/arbitration.md).

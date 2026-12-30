@@ -309,6 +309,13 @@ class i3c_monitor extends uvm_monitor;
     start_seen=last_scl===1 && p.scl===1 && last_sda===1 && value===0;
     stop_seen=last_scl===1 && p.scl===1 && last_sda===0 && value===1;
     last_scl=p.scl; last_sda=value;
+    // A controller taking an offered continuation low during the ninth
+    // clock terminates this read. A later STOP or Sr closes the segment.
+    if(start_seen && frame!=null && frame.read_en && !in_daa && octets>1 &&
+       count==0 && frame.ninth.size() && frame.ninth[$]===1) begin
+      frame.terminated=1;
+      return;
+    end
     if(start_seen || stop_seen) begin
       if(frame!=null) begin
         frame.repeated_end=start_seen;

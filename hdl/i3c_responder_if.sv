@@ -166,9 +166,9 @@ endfunction
     do @(negedge sda); while(scl!==1);
     forever begin
       logic [7:0] h,v;
-      bit restart,enter_hdr;
+      bit restart,enter_hdr,read_turnaround;
       enter_hdr=0;
-      q=new(); restart=0;
+      q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
       if(h==8'hfc) begin daa=0; direct_pending=0; end
       if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
@@ -212,9 +212,15 @@ endfunction
             foreach(r.data[i]) begin
               sda_oe=1;
               for(int j=7;j>=0;j--) begin sda_out=r.data[i][j]; @(posedge scl); @(negedge scl); end
+              read_turnaround=1;
               sda_out=0; sda_oe=(i==r.data.size()-1);
               @(posedge scl); @(negedge scl);
-              if(!sda) begin sda_oe=0; break; end
+              read_turnaround=0;
+              q.data.push_back(r.data[i][7:0]); q.count++;
+              if(sda!==1) begin
+                if(i+1<r.data.size()) q.code=4;
+                sda_oe=0; break;
+              end
               sda_oe=0;
             end
           end else forever begin
@@ -247,7 +253,10 @@ endfunction
           if(!enter_hdr) wait(1'b0);
         end
         begin
-          forever begin @(sda); if(scl===1) begin restart=!sda; break; end end
+          forever begin
+            @(sda);
+            if(scl===1 && !read_turnaround) begin restart=!sda; break; end
+          end
         end
       join_any
       disable fork;

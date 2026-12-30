@@ -582,3 +582,96 @@ class i3c_receive_event_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_receive_event_cmd) i3c_receive_event_seq;
+
+class i3c_arbitrated_sdr_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_arbitrated_sdr_cmd)
+  bit [6:0] p_dest; // input
+  bit p_rd; // input
+  logic [7:0] p_outgoing[$]; // input
+  int unsigned p_read_count; // input
+  bit [127:0] p_allowed; // input
+  bit [127:0] p_with_data; // input
+  bit p_allow_join; // input
+  int unsigned p_max_bytes; // input
+  int unsigned p_attempts; // input
+  int unsigned p_budget; // input
+  logic [7:0] p_incoming[$]; // output
+  logic [7:0] p_event_headers[$]; // output
+  logic [7:0] p_event_bytes[$]; // output
+  int unsigned p_event_lengths[$]; // output
+  int unsigned p_event_codes[$]; // output
+  int unsigned p_loss_bits[$]; // output
+  int unsigned p_transferred; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_arbitrated_sdr_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_arbitrated_sdr_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_dest=src.p_dest;
+    p_rd=src.p_rd;
+    p_outgoing=src.p_outgoing;
+    p_read_count=src.p_read_count;
+    p_allowed=src.p_allowed;
+    p_with_data=src.p_with_data;
+    p_allow_join=src.p_allow_join;
+    p_max_bytes=src.p_max_bytes;
+    p_attempts=src.p_attempts;
+    p_budget=src.p_budget;
+    p_incoming=src.p_incoming;
+    p_event_headers=src.p_event_headers;
+    p_event_bytes=src.p_event_bytes;
+    p_event_lengths=src.p_event_lengths;
+    p_event_codes=src.p_event_codes;
+    p_loss_bits=src.p_loss_bits;
+    p_transferred=src.p_transferred;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_arbitrated_sdr_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_dest!==other.p_dest) return 0;
+    if(p_rd!==other.p_rd) return 0;
+    if(p_outgoing!==other.p_outgoing) return 0;
+    if(p_read_count!==other.p_read_count) return 0;
+    if(p_allowed!==other.p_allowed) return 0;
+    if(p_with_data!==other.p_with_data) return 0;
+    if(p_allow_join!==other.p_allow_join) return 0;
+    if(p_max_bytes!==other.p_max_bytes) return 0;
+    if(p_attempts!==other.p_attempts) return 0;
+    if(p_budget!==other.p_budget) return 0;
+    if(p_incoming!==other.p_incoming) return 0;
+    if(p_event_headers!==other.p_event_headers) return 0;
+    if(p_event_bytes!==other.p_event_bytes) return 0;
+    if(p_event_lengths!==other.p_event_lengths) return 0;
+    if(p_event_codes!==other.p_event_codes) return 0;
+    if(p_loss_bits!==other.p_loss_bits) return 0;
+    if(p_transferred!==other.p_transferred) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.arbitrated_sdr(p_dest,
+      p_rd,
+      p_outgoing,
+      p_read_count,
+      p_allowed,
+      p_with_data,
+      p_allow_join,
+      p_max_bytes,
+      p_attempts,
+      p_budget,
+      p_incoming,
+      p_event_headers,
+      p_event_bytes,
+      p_event_lengths,
+      p_event_codes,
+      p_loss_bits,
+      p_transferred,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_arbitrated_sdr_cmd) i3c_arbitrated_sdr_seq;

@@ -43,3 +43,7 @@ The HDR-DDR monitor accumulates CRC5 over the command and payload, checks word p
 ## Device discovery
 
 [Handle multiple ENTDAA targets, directed address changes and identity reads](discovery.md).
+
+## Controller arbitration
+
+See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
