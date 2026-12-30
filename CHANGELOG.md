@@ -64,3 +64,8 @@ Runtime qualification remains deferred.
 The 16-bit key packs HDR flag, eight-bit command or metadata and seven-bit target address, high to low. Private SDR reads use zero command when none is present. Built-in capability and ENDXFER replies have priority. A miss uses next_reply.
 
 See [response policy and reset behavior](spec/responder.md).
+
+
+## Device discovery
+
+[Handle multiple ENTDAA targets, directed address changes and identity reads](spec/discovery.md).

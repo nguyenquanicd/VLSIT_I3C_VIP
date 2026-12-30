@@ -62,30 +62,97 @@ task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
   end
   stop_bus();
 endtask
-task automatic assign_addresses(input bit [6:0] addresses[$],
-                                output logic [63:0] identities[$]);
+function automatic bit legal_da(input bit [6:0] a);
+  return a>=8 && a<120 && !(a inside {7'h3e,7'h5e,7'h6e,7'h76});
+endfunction
+
+task automatic daa_discover(input bit [6:0] addresses[$],input bit [127:0] occupied,
+    output logic [63:0] identities[$],output int unsigned status);
   bit ack;
   logic [63:0] identity;
+  bit [127:0] used;
   bit [7:0] v;
-  identities.delete(); start_header(8'hfc,ack);
-  if(ack) begin
-    v=8'h07;
-    for(int i=7;i>=0;i--) sdr(v[i],1);
-    sdr(~^v,1);
-    foreach(addresses[i]) begin
-      start_header(8'hfd,ack); if(!ack) break;
-      for(int k=63;k>=0;k--) begin
-        tick(); scl=1; tick(); identity[k]=sda_in; scl=0;
-      end
-      v={addresses[i],~^addresses[i]};
-      for(int k=7;k>=0;k--) sdr(v[k],0);
-      sda_oe=0; tick(); scl=1; tick(); ack=sda_in===0; scl=0;
-      if(!ack) break;
-      identities.push_back(identity);
+  identities.delete(); used=occupied; status=1;
+  if(!addresses.size()) return;
+  foreach(addresses[i]) begin
+    if(!legal_da(addresses[i]) || used[addresses[i]]) return;
+    used[addresses[i]]=1;
+  end
+  if(sda_in!==1 || scl!==1) begin status=3; return; end
+  start_header(8'hfc,ack);
+  if(!ack) begin status=2; stop_bus(); return; end
+  v=8'h07;
+  for(int i=7;i>=0;i--) sdr(v[i],1);
+  sdr(~^v,1);
+  // An exact fill leaves the presence of further devices undetermined.
+  status=8;
+  foreach(addresses[i]) begin
+    start_header(8'hfd,ack);
+    if(!ack) begin status=0; break; end
+    for(int k=63;k>=0;k--) begin
+      tick(); scl=1; tick(); identity[k]=sda_in; scl=0;
     end
+    v={addresses[i],~^addresses[i]};
+    for(int k=7;k>=0;k--) sdr(v[k],0);
+    sda_oe=0; tick(); scl=1; tick(); ack=sda_in===0; scl=0;
+    if(!ack) begin status=2; break; end
+    identities.push_back(identity);
+    if($isunknown(identity)) begin status=4; break; end
   end
   stop_bus();
 endtask
+
+task automatic assign_addresses(input bit [6:0] addresses[$],
+                                output logic [63:0] identities[$]);
+  int unsigned status;
+  daa_discover(addresses,'0,identities,status);
+endtask
+
+task automatic ccc_identity(input bit [6:0] dest,
+    output logic [63:0] identity,output int unsigned status);
+  bit ack;
+  logic tbit;
+  bit [7:0] cmd;
+  int k;
+  identity='x; status=1; k=63;
+  if(!legal_da(dest)) return;
+  if(sda_in!==1 || scl!==1) begin status=3; return; end
+  for(int c=0;c<3;c++) begin
+    cmd=8'h8d+c;
+    start_header(8'hfc,ack);
+    if(ack) begin
+      for(int j=7;j>=0;j--) sdr(cmd[j],1);
+      sdr(~^cmd,1);
+      start_header({dest,1'b1},ack);
+    end
+    if(!ack) begin status=2; stop_bus(); return; end
+    for(int i=(c==0?6:1);i>0;i--) begin
+      for(int j=7;j>=0;j--) begin
+        tick(); scl=1; tick(); identity[k]=sda_in; k--; scl=0;
+      end
+      tick(); scl=1; tick(); tbit=sda_in;
+      if(i==1 || tbit!==1) begin sda_out=0; sda_oe=1; tick(); end
+      scl=0;
+      if(tbit!==(i>1)) begin status=4; stop_bus(); return; end
+    end
+    stop_bus();
+  end
+  status=$isunknown(identity)?4:0;
+endtask
+
+task automatic set_dynamic(input bit from_static,input bit [6:0] dest,new_addr,
+    input bit [127:0] occupied,output int unsigned status);
+  bit [7:0] payload[$];
+  bit ack;
+  status=1;
+  if(!legal_da(new_addr) || (occupied[new_addr] && new_addr!=dest) ||
+     (from_static ? (dest<8 || dest>=120) : !legal_da(dest))) return;
+  if(sda_in!==1 || scl!==1) begin status=3; return; end
+  payload.push_back({new_addr,1'b0});
+  ccc_write(from_static?8'h87:8'h88,dest,payload,ack);
+  status=ack?0:2;
+endtask
+
 // Supply pre-encoded HDR-DDR words including preamble and parity.
 task automatic hdr_ddr_edges(input bit bits_out[$],input int unsigned read_edges,
                              output logic bits_in[$]);

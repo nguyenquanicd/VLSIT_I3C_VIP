@@ -418,3 +418,114 @@ class i3c_chain_seq extends uvm_sequence #(i3c_item);
     unlock();
   endtask
 endclass
+
+class i3c_daa_discover_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_daa_discover_cmd)
+  bit [6:0] p_addresses[$]; // input
+  bit [127:0] p_occupied; // input
+  logic [63:0] p_identities[$]; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_daa_discover_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_daa_discover_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_addresses=src.p_addresses;
+    p_occupied=src.p_occupied;
+    p_identities=src.p_identities;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_daa_discover_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_addresses!==other.p_addresses) return 0;
+    if(p_occupied!==other.p_occupied) return 0;
+    if(p_identities!==other.p_identities) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.daa_discover(p_addresses,
+      p_occupied,
+      p_identities,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_daa_discover_cmd) i3c_daa_discover_seq;
+
+class i3c_ccc_identity_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_ccc_identity_cmd)
+  bit [6:0] p_dest; // input
+  logic [63:0] p_identity; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_ccc_identity_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_ccc_identity_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_dest=src.p_dest;
+    p_identity=src.p_identity;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_ccc_identity_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_dest!==other.p_dest) return 0;
+    if(p_identity!==other.p_identity) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.ccc_identity(p_dest,
+      p_identity,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_ccc_identity_cmd) i3c_ccc_identity_seq;
+
+class i3c_set_dynamic_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_set_dynamic_cmd)
+  bit p_from_static; // input
+  bit [6:0] p_dest; // input
+  bit [6:0] p_new_addr; // input
+  bit [127:0] p_occupied; // input
+  int unsigned p_status; // output
+  function new(string name="i3c_set_dynamic_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_set_dynamic_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_from_static=src.p_from_static;
+    p_dest=src.p_dest;
+    p_new_addr=src.p_new_addr;
+    p_occupied=src.p_occupied;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_set_dynamic_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_from_static!==other.p_from_static) return 0;
+    if(p_dest!==other.p_dest) return 0;
+    if(p_new_addr!==other.p_new_addr) return 0;
+    if(p_occupied!==other.p_occupied) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.set_dynamic(p_from_static,
+      p_dest,
+      p_new_addr,
+      p_occupied,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_set_dynamic_cmd) i3c_set_dynamic_seq;

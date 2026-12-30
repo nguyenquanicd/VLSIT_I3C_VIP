@@ -32,3 +32,8 @@ Each service uses the existing active driver's hooks and watchdog. Configure all
 
 
 Runtime qualification remains deferred.
+
+
+## Device discovery
+
+[Handle multiple ENTDAA targets, directed address changes and identity reads](discovery.md).

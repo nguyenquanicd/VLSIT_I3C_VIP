@@ -53,6 +53,10 @@ interface i3c_responder_if  (
     else if(!replies.try_get(p)) p=new();
   endtask
 
+function automatic bit legal_da(input bit [6:0] a);
+  return a>=8 && a<120 && !(a inside {7'h3e,7'h5e,7'h6e,7'h76});
+endfunction
+  bit [6:0] static_addr;
   bit [47:0] pid;
   bit [7:0] bcr,dcr,ccc;
   bit [6:0] dynamic_addr;
@@ -166,7 +170,13 @@ interface i3c_responder_if  (
       enter_hdr=0;
       q=new(); restart=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
-      if(!(h[7:1]==7'h7e || (assigned && h[7:1]==dynamic_addr))) begin @(negedge scl); return; end
+      if(h==8'hfc) begin daa=0; direct_pending=0; end
+      if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
+          (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
+           static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
+          (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87)))) begin
+        direct_pending=0; @(negedge scl); return;
+      end
       @(negedge scl); sda_out=0; sda_oe=1; @(posedge scl); @(negedge scl); sda_oe=0;
       if(h==8'hfd && daa) begin
         bit [63:0] stream;
@@ -177,7 +187,7 @@ interface i3c_responder_if  (
           @(negedge scl);
         end
         sda_oe=0; read_byte(v); @(negedge scl);
-        if(^v) begin
+        if((^v)===1 && legal_da(v[7:1])) begin
           dynamic_addr=v[7:1]; assigned=1; daa=0; sda_oe=1;
           @(posedge scl); @(negedge scl); sda_oe=0;
         end else q.code=2;
@@ -187,7 +197,14 @@ interface i3c_responder_if  (
       fork
         begin
           if(h[0]) begin
-            if(enable_hdr && q.meta==8'he0) begin
+            if(q.meta inside {8'h8d,8'h8e,8'h8f}) begin
+              r=new();
+              case(q.meta)
+                8'h8d: for(int i=5;i>=0;i--) r.data.push_back(pid[i*8+:8]);
+                8'h8e: r.data.push_back(bcr);
+                8'h8f: r.data.push_back(dcr);
+              endcase
+            end else if(enable_hdr && q.meta==8'he0) begin
               r=new(); r.data.push_back(1);
             end else if(enable_hdr && q.meta==8'h92 && defining_byte=='hf7) begin
               r=new(); r.data.push_back(active_setting);
@@ -196,8 +213,9 @@ interface i3c_responder_if  (
               sda_oe=1;
               for(int j=7;j>=0;j--) begin sda_out=r.data[i][j]; @(posedge scl); @(negedge scl); end
               sda_out=0; sda_oe=(i==r.data.size()-1);
-              @(posedge scl); @(negedge scl); sda_oe=0;
-              if(!sda) break;
+              @(posedge scl); @(negedge scl);
+              if(!sda) begin sda_oe=0; break; end
+              sda_oe=0;
             end
           end else forever begin
             read_byte(v); @(posedge scl);
@@ -212,7 +230,12 @@ interface i3c_responder_if  (
                 crc_on_abort=active_setting[7:6]==1;
               end
             end
-            if(h==8'hfc && q.data.size()==1) begin
+            if((q.meta inside {8'h87,8'h88}) && q.data.size()==1) begin
+              if(!q.code && !$isunknown(v) && !v[0] && legal_da(v[7:1])) begin
+                dynamic_addr=v[7:1]; assigned=1; daa=0;
+              end else q.code=2;
+            end
+            if(h==8'hfc && q.data.size()==1 && !q.code && !$isunknown(v)) begin
               ccc=v; direct_pending=v[7];
               if(enable_hdr && v==8'h20 && !q.code) begin
                 @(negedge scl); enter_hdr=1; break;
@@ -262,6 +285,7 @@ interface i3c_responder_if  (
       join_any
       disable fork;
       idle();
+      daa=0; assigned=0; dynamic_addr=0;
       reset_epoch++;
       if(flush_on_reset) discard_queued();
     end

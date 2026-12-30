@@ -229,12 +229,14 @@ class i3c_monitor extends uvm_monitor;
   logic [9:0] prior_address;
   bit prior_ten;
   int count,octets,segment;
+  bit in_daa;
+  int identity_bits;
   bit entering_hdr,ddr_mode;
   logic [19:0] symbol;
   int symbol_bits,exit_drops;
   function void flush_decoder();
     entering_hdr=0; ddr_mode=0; symbol_bits=0; exit_drops=0;
-    frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
+    in_daa=0; identity_bits=0; frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction
 
   logic [4:0] running_crc;
@@ -310,18 +312,30 @@ class i3c_monitor extends uvm_monitor;
     if(start_seen || stop_seen) begin
       if(frame!=null) begin
         frame.repeated_end=start_seen;
+        if(in_daa && frame.header==8'hfd && frame.header_ack===1 &&
+           (identity_bits!=64 || frame.words.size()!=9)) begin
+          frame.malformed=1; frame.reason="Incomplete ENTDAA arbitration";
+        end
         frame.malformed|=!octets || count>1;
         prior_address=frame.address; prior_ten=frame.ten_bit;
         publish(frame); frame=null; segment++;
       end
-      if(stop_seen) begin prior_ten=0; segment=0; return; end
+      identity_bits=0;
+      if(stop_seen) begin in_daa=0; prior_ten=0; segment=0; return; end
       frame=begin_transfer("segment"); frame.segment=segment;
       frame.restarted=segment!=0; count=0; octets=0; shift=0; return;
     end
     if(frame==null || !rise) return;
     if($isunknown(value)) begin frame.malformed=1; frame.reason="unknown SDA sample"; end
+    if(in_daa && octets==1 && frame.header==8'hfd && frame.header_ack===1 &&
+       identity_bits<64) begin
+      shift[7-count]=value; count++; identity_bits++;
+      if(count==8) begin frame.words.push_back(shift); count=0; end
+      return;
+    end
     if(count<8) begin shift[7-count]=value; count++; return; end
     if(!octets) begin
+      if(shift!==8'hfd) in_daa=0;
       frame.header=shift; frame.read_en=shift[0]; frame.header_ack=!value;
       frame.address=shift[7:1];
       frame.ten_bit=0;
@@ -330,6 +344,11 @@ class i3c_monitor extends uvm_monitor;
       frame.address={frame.header[2:1],shift}; frame.header_ack&=!value;
     end else begin
       frame.words.push_back(shift); frame.ninth.push_back(value);
+      if(frame.header==8'hfc && octets==1 && frame.header_ack===1 &&
+         shift===8'h07 && value===~^shift) in_daa=1;
+      if(in_daa && frame.header==8'hfd && octets==1 && (^shift)!==1) begin
+        frame.malformed=1; frame.reason="ENTDAA address parity";
+      end
       if(cfg.check_sdr_parity && !frame.read_en && value!==~^shift) begin
         frame.malformed=1; frame.reason="SDR write parity";
       end

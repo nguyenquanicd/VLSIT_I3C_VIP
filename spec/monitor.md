@@ -38,3 +38,8 @@ Design reference — MIPI I3C Basic 1.2, HDR-DDR, Hot-Join and IBI. Runtime qual
 ## HDR-DDR integrity and SDR parity
 
 The HDR-DDR monitor accumulates CRC5 over the command and payload, checks word parity, and validates the received trailer when present. Enable check_sdr_parity only for SDR writes using parity in the ninth slot. Leave it off when ACK-based legacy traffic shares the segment.
+
+
+## Device discovery
+
+[Handle multiple ENTDAA targets, directed address changes and identity reads](discovery.md).

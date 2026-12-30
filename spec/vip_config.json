@@ -63,7 +63,10 @@
     "i3c_endxfer_seq",
     "i3c_set_endxfer_seq",
     "i3c_configured_ddr_seq",
-    "i3c_chain_seq"
+    "i3c_chain_seq",
+    "i3c_daa_discover_seq",
+    "i3c_set_dynamic_seq",
+    "i3c_ccc_identity_seq"
   ],
   "monitor_extension": "HDR-DDR integrity and SDR parity",
   "responder_api": "post_key",
