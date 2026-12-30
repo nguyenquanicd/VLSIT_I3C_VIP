@@ -3,7 +3,7 @@
   "tag": "i3c",
   "protocol": "I3C",
   "scope": "SDR private multi-byte writes, assigned-address reads with T-bit termination, broadcast write CCC payloads",
-  "deferred": "No ENTDAA, HDR, in-band interrupt handling, direct CCC or legacy arbitration",
+  "deferred": "No complete HDR framing/CRC, multi-lane HDR, hot join, IBI payload service or mixed-bus arbitration.",
   "outputs": {
     "scl": 1,
     "sda_out": 1,
@@ -25,5 +25,7 @@
     "opt_addr": "32",
     "opt_read_en": "0",
     "opt_broadcast": "0"
-  }
+  },
+  "responder": "Dynamic address assignment participant, SDR private access, broadcast and direct CCC selection and IBI request",
+  "role_extension": "SDR target, dynamic addressing, direct write CCC, IBI arbitration and raw HDR-DDR edges"
 }

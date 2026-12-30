@@ -5,3 +5,8 @@ Initial unverified initiator and pin monitor preview.
 ## Unreleased block API
 
 SDR private multi-byte writes, assigned-address reads with T-bit termination, broadcast write CCC payloads. Verification deferred.
+
+
+## Responder extension
+
+Dynamic address assignment participant, SDR private access, broadcast and direct CCC selection and IBI request. [Integration and limitations](spec/responder.md). Verification deferred.

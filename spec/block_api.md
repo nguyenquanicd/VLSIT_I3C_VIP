@@ -14,4 +14,11 @@ Use assigned target addresses for private transfers. For a broadcast write the f
 
 Status 0 indicates task completion, 1 rejects an invalid option or length, 2 reports a bus or frame error, 3 reports busy or arbitration loss, and 4 reports reset or watchdog expiry. Inspect responses and words after the sequence finishes. A partial result following reset is invalid. Increase cfg.max_cycles for long transfers.
 
-Deferred scope — No ENTDAA, HDR, in-band interrupt handling, direct CCC or legacy arbitration. This is an unqualified source extension. Pin samples are available through monitor.samples. They do not constitute a protocol decoder or compliance evidence.
+The initial single-role scope is extended below. This is an unqualified source extension. Pin samples are available through monitor.samples. They do not constitute a protocol decoder or compliance evidence.
+
+
+## Updated scope
+
+SDR target, dynamic addressing, direct write CCC, IBI arbitration and raw HDR-DDR edges. Call assign_addresses with available addresses and inspect returned identities. ccc_write takes a command, destination and byte queue. hdr_ddr_edges expects already framed bits and returns raw samples.
+
+No complete HDR framing/CRC, multi-lane HDR, hot join, IBI payload service or mixed-bus arbitration. See [responder usage](responder.md).

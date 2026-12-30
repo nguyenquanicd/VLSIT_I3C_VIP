@@ -9,4 +9,5 @@ package i3c_vip_pkg;
   `include "i3c_coverage.svh"
   `include "i3c_agent.svh"
   `include "i3c_seq.svh"
+  `include "i3c_responder.svh"
 endpackage

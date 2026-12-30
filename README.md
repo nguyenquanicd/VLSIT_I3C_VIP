@@ -2,7 +2,7 @@
 
 **Development preview · NOT_RUN · no approved gates**
 
-SDR private multi-byte writes, assigned-address reads with T-bit termination, broadcast write CCC payloads. Deferred scope includes No ENTDAA, HDR, in-band interrupt handling, direct CCC or legacy arbitration.
+SDR private multi-byte writes, assigned-address reads with T-bit termination, broadcast write CCC payloads. See [current limits](spec/responder.md).
 
 [Draft contract](spec/i3c_vip_spec.md) · [Interface and transfer task](hdl/i3c_if.sv) · [Active example](examples/quickstart/i3c_quickstart.sv) · [Passive example](examples/passive/i3c_passive.sv)
 
@@ -17,3 +17,13 @@ The preview configuration documents the source interface. It has not been approv
 ## Extended transfers
 
 [Block API, protocol options and limitations](spec/block_api.md) · Development source, verification deferred.
+
+
+## Responder extension
+
+Dynamic address assignment participant, SDR private access, broadcast and direct CCC selection and IBI request. [Integration and limitations](spec/responder.md). Verification deferred.
+
+
+Call assign_addresses with available addresses and inspect returned identities. ccc_write takes a command, destination and byte queue. hdr_ddr_edges expects already framed bits and returns raw samples.
+
+**Current limits** — No complete HDR framing/CRC, multi-lane HDR, hot join, IBI payload service or mixed-bus arbitration.
