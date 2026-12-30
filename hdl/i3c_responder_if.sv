@@ -2,6 +2,9 @@
 package i3c_responder_pkg;
   timeunit 1ns; timeprecision 1ps;
   class packet;
+    longint unsigned ticket;
+    int unsigned epoch;
+    bit needs_reply;
     bit [63:0] address;
     bit [31:0] id,meta,code;
     bit write;
@@ -29,6 +32,21 @@ interface i3c_responder_if  (
   mailbox #(packet) replies=new();
   bit blocking_reply=0;
   bit running=0;
+  typedef bit [63:0] policy_key_t;
+  packet by_key[policy_key_t][$];
+  function automatic void post_key(input policy_key_t k,input packet response);
+    packet snapshot;
+    if(response==null) $fatal(1,"Null response policy");
+    snapshot=new response;
+    by_key[k].push_back(snapshot);
+  endfunction
+  function automatic bit take_key(input policy_key_t k,output packet response);
+    if(!by_key.exists(k)) return 0;
+    response=by_key[k].pop_front();
+    if(!by_key[k].size()) by_key.delete(k);
+    return 1;
+  endfunction
+  bit flush_on_reset=0;
   int unsigned reset_epoch=0;
   task automatic next_reply(output packet p);
     if(blocking_reply) replies.get(p);
@@ -94,10 +112,10 @@ interface i3c_responder_if  (
     if(cmd[19:18]!==1 || cmd[1:0]!==ddr_parity(cmd[17:2]) || cmd[0]!==1 ||
        $isunknown(cmd)) q.code=2;
     crc=ddr_crc(31,cmd[17:2]);
-    if(rd) next_reply(r);
+    if(rd && !take_key({1'b1,q.meta[7:0],q.address[6:0]},r)) next_reply(r);
     edge_bit(0,0,first);
     if((rd || write_ack) && (reject_next || q.code || (rd && !r.data.size()))) begin
-      reject_next=0; edge_bit(0,0,v); q.code=6; requests.put(q); return;
+      reject_next=0; edge_bit(0,0,v); q.code=6; notify_request(q); return;
     end
     edge_bit(rd || write_ack,0,second);
     if(first!==1 || second!==0) q.code=1;
@@ -137,7 +155,7 @@ interface i3c_responder_if  (
     end
     sda_oe=0; q.count=q.data.size();
     if(terminated && !q.code) q.code=7;
-    requests.put(q);
+    notify_request(q);
   endtask
   task automatic respond();
     packet q,r;
@@ -163,7 +181,7 @@ interface i3c_responder_if  (
           dynamic_addr=v[7:1]; assigned=1; daa=0; sda_oe=1;
           @(posedge scl); @(negedge scl); sda_oe=0;
         end else q.code=2;
-        q.data.push_back(v); requests.put(q); return;
+        q.data.push_back(v); notify_request(q); return;
       end
       if(direct_pending && h[7:1]!=7'h7e) begin q.meta=ccc; direct_pending=0; end
       fork
@@ -173,7 +191,7 @@ interface i3c_responder_if  (
               r=new(); r.data.push_back(1);
             end else if(enable_hdr && q.meta==8'h92 && defining_byte=='hf7) begin
               r=new(); r.data.push_back(active_setting);
-            end else next_reply(r);
+            end else if(!take_key({1'b0,q.meta[7:0],q.address[6:0]},r)) next_reply(r);
             foreach(r.data[i]) begin
               sda_oe=1;
               for(int j=7;j>=0;j--) begin sda_out=r.data[i][j]; @(posedge scl); @(negedge scl); end
@@ -210,7 +228,7 @@ interface i3c_responder_if  (
         end
       join_any
       disable fork;
-      sda_oe=0; requests.put(q);
+      sda_oe=0; notify_request(q);
       if(enter_hdr) begin
         fork
           hdr_target();
@@ -245,6 +263,7 @@ interface i3c_responder_if  (
       disable fork;
       idle();
       reset_epoch++;
+      if(flush_on_reset) discard_queued();
     end
   endtask
 task automatic hot_join(output bit accepted);
@@ -268,4 +287,22 @@ task automatic send_ibi(input byte unsigned payload[$],output bit accepted);
   end
   @(negedge scl); sda_oe=0;
 endtask
+
+  longint unsigned last_ticket=0;
+  task automatic notify_request(input packet q,input bit reactive=0);
+    packet snapshot;
+    last_ticket++;
+    q.ticket=last_ticket; q.epoch=reset_epoch;
+    q.needs_reply=reactive;
+    snapshot=new q;
+
+    requests.put(snapshot);
+  endtask
+  function automatic void discard_queued();
+    packet old;
+    by_key.delete();
+    while(requests.try_get(old)) begin end
+    while(replies.try_get(old)) begin end
+
+  endfunction
 endinterface

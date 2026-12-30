@@ -13,8 +13,14 @@ class i3c_responder extends uvm_component;
       `uvm_fatal("VIF","Missing i3c_responder_if")
   endfunction
   task post(i3c_responder_pkg::packet response);
-    vif.replies.put(response);
+    i3c_responder_pkg::packet snapshot;
+    if(response==null) `uvm_fatal("REPLY","Null policy packet")
+    snapshot=new response;
+    vif.replies.put(snapshot);
   endtask
+  function void post_key(input bit [63:0] k,input i3c_responder_pkg::packet response);
+    vif.post_key(k,response);
+  endfunction
   task run_phase(uvm_phase phase);
     i3c_responder_pkg::packet p;
     fork

@@ -65,5 +65,7 @@
     "i3c_configured_ddr_seq",
     "i3c_chain_seq"
   ],
-  "monitor_extension": "HDR-DDR integrity and SDR parity"
+  "monitor_extension": "HDR-DDR integrity and SDR parity",
+  "responder_api": "post_key",
+  "responder_policy": "Command-specific read data"
 }
