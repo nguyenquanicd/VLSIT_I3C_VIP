@@ -1,0 +1,34 @@
+# I3C sequenced operations
+
+Reserve unique legal addresses for discovery. Inspect p_identities for the actual participants. Use configured_ddr for ENDXFER followed by HDR-DDR and accept_event for bounded event payloads.
+
+## Example inside a UVM task
+
+```systemverilog
+i3c_assign_addresses_seq s = new();
+s.command.p_addresses='{7'h22,7'h23};
+s.start(agent.sequencer);
+```
+
+[Service commands](../uvm/i3c_services.svh)
+
+| Sequence | Inputs | In/out | Outputs |
+|---|---|---|---|
+| i3c_ccc_write_seq | p_cmd, p_dest, p_payload | — | p_ack |
+| i3c_assign_addresses_seq | p_addresses | — | p_identities |
+| i3c_accept_event_seq | p_accept, p_max_bytes | — | p_header, p_payload |
+| i3c_discover_hdr_seq | p_address | — | p_supported |
+| i3c_managed_ddr_seq | p_opcode, p_address | p_data | p_status |
+| i3c_flow_ddr_seq | p_opcode, p_address, p_write_ack, p_early, p_crc_after_stop, p_max_read | p_data | p_transferred, p_status |
+| i3c_endxfer_seq | p_broadcast, p_rd, p_address, p_subcommand | p_value | p_ok |
+| i3c_set_endxfer_seq | p_broadcast, p_address, p_setting | — | p_ok |
+| i3c_configured_ddr_seq | p_opcode, p_address, p_setting, p_write_ack, p_early, p_max_read | p_words | p_count, p_status |
+
+## Dependent operations
+
+Queue distinct i3c_item instances or the corresponding command classes (replace the final _seq with _cmd) in i3c_chain_seq.requests. The sequence locks the sequencer, clones each request and stores the completed copy in results. Override prepare_step to consume earlier results before sending the next request. first_error is zero based and defaults to −1. Set stop_on_error to zero to continue after a device error. Reset or watchdog abort always stops the chain.
+
+Each service uses the existing active driver's hooks and watchdog. Configure all arguments explicitly. Use command.completion and command.status first. Output and in/out arguments may be stale after cancellation. Inspect protocol fields for device outcomes. Sequencer ownership does not imply a continuous chip select or a bus lock.
+
+
+Runtime qualification remains deferred.

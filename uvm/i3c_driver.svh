@@ -8,6 +8,7 @@ class i3c_driver extends uvm_driver #(i3c_item);
   virtual function void post_drive(i3c_item item);
   endfunction
   task run_phase(uvm_phase phase);
+    i3c_service_item service;
     bit done,reset_seen;
     cfg.vif.idle();
     forever begin
@@ -28,7 +29,8 @@ class i3c_driver extends uvm_driver #(i3c_item);
                 cfg.vif.sda_oe=1; cfg.vif.sda_out='x;
                 cfg.vif.tick();
                 cfg.vif.idle();
-              end else if(req.extended_mode)
+              end else if($cast(service,req)) service.execute(cfg.vif);
+              else if(req.extended_mode)
                 cfg.vif.transfer_block(req.opt_addr, req.opt_read_en, req.opt_broadcast,
                                        req.words,req.masks,req.responses,req.status);
               else cfg.vif.transfer(req.addr, req.data, req.result);

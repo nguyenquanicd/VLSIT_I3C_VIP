@@ -52,5 +52,17 @@
     "rejected",
     "has_crc"
   ],
-  "injection": "UNKNOWN_DATA"
+  "injection": "UNKNOWN_DATA",
+  "service_sequences": [
+    "i3c_ccc_write_seq",
+    "i3c_assign_addresses_seq",
+    "i3c_accept_event_seq",
+    "i3c_discover_hdr_seq",
+    "i3c_managed_ddr_seq",
+    "i3c_flow_ddr_seq",
+    "i3c_endxfer_seq",
+    "i3c_set_endxfer_seq",
+    "i3c_configured_ddr_seq",
+    "i3c_chain_seq"
+  ]
 }

@@ -38,3 +38,8 @@ Observed fields include read_en, restarted, header_ack, hdr, terminated, rejecte
 - [uvm/i3c_monitor.svh](../uvm/i3c_monitor.svh)
 - [uvm/i3c_vip_pkg.sv](../uvm/i3c_vip_pkg.sv)
 - [uvm/seq/i3c_library.svh](../uvm/seq/i3c_library.svh)
+
+
+## Sequenced operations
+
+See [multi-step UVM operations](services.md) for command fields and an example.

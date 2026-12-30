@@ -4,6 +4,7 @@ package i3c_vip_pkg;
   `include "uvm_macros.svh"
   `include "i3c_item.svh"
   `include "i3c_cfg.svh"
+  `include "i3c_services.svh"
   `include "i3c_driver.svh"
   `include "i3c_monitor.svh"
   `include "i3c_coverage.svh"

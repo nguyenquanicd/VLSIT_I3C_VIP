@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: Apache-2.0
+// Commands execute in the active driver under its reset and timeout policy.
+virtual class i3c_service_item extends i3c_item;
+  function new(string name="i3c_service_item");
+    super.new(name);
+    extended_mode=1;
+  endfunction
+  pure virtual task execute(virtual i3c_if bus);
+endclass
+
+class i3c_service_seq #(type CMD=i3c_item) extends uvm_sequence #(i3c_item);
+  typedef i3c_service_seq #(CMD) self_t;
+  `uvm_object_param_utils(self_t)
+  CMD command;
+  function new(string name="i3c_service_seq");
+    super.new(name);
+    command=CMD::type_id::create("command");
+  endfunction
+  virtual task body();
+    if(command==null) `uvm_fatal("SERVICE","Missing command")
+    start_item(command);
+    finish_item(command);
+  endtask
+endclass
+
+class i3c_ccc_write_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_ccc_write_cmd)
+  bit [7:0] p_cmd; // input
+  bit [6:0] p_dest; // input
+  bit [7:0] p_payload[$]; // input
+  bit p_ack; // output
+  function new(string name="i3c_ccc_write_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_ccc_write_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_cmd=src.p_cmd;
+    p_dest=src.p_dest;
+    p_payload=src.p_payload;
+    p_ack=src.p_ack;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_ccc_write_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_cmd!==other.p_cmd) return 0;
+    if(p_dest!==other.p_dest) return 0;
+    if(p_payload!==other.p_payload) return 0;
+    if(p_ack!==other.p_ack) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.ccc_write(p_cmd,
+      p_dest,
+      p_payload,
+      p_ack);
+    if(!p_ack) status=2;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_ccc_write_cmd) i3c_ccc_write_seq;
+
+class i3c_assign_addresses_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_assign_addresses_cmd)
+  bit [6:0] p_addresses[$]; // input
+  logic [63:0] p_identities[$]; // output
+  function new(string name="i3c_assign_addresses_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_assign_addresses_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_addresses=src.p_addresses;
+    p_identities=src.p_identities;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_assign_addresses_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_addresses!==other.p_addresses) return 0;
+    if(p_identities!==other.p_identities) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.assign_addresses(p_addresses,
+      p_identities);
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_assign_addresses_cmd) i3c_assign_addresses_seq;
+
+class i3c_accept_event_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_accept_event_cmd)
+  bit p_accept; // input
+  int unsigned p_max_bytes; // input
+  bit[7:0] p_header; // output
+  logic[7:0] p_payload[$]; // output
+  function new(string name="i3c_accept_event_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_accept_event_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_accept=src.p_accept;
+    p_max_bytes=src.p_max_bytes;
+    p_header=src.p_header;
+    p_payload=src.p_payload;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_accept_event_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_accept!==other.p_accept) return 0;
+    if(p_max_bytes!==other.p_max_bytes) return 0;
+    if(p_header!==other.p_header) return 0;
+    if(p_payload!==other.p_payload) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.accept_event(p_accept,
+      p_max_bytes,
+      p_header,
+      p_payload);
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_accept_event_cmd) i3c_accept_event_seq;
+
+class i3c_discover_hdr_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_discover_hdr_cmd)
+  bit[6:0] p_address; // input
+  bit p_supported; // output
+  function new(string name="i3c_discover_hdr_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_discover_hdr_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_address=src.p_address;
+    p_supported=src.p_supported;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_discover_hdr_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_address!==other.p_address) return 0;
+    if(p_supported!==other.p_supported) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.discover_hdr(p_address,
+      p_supported);
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_discover_hdr_cmd) i3c_discover_hdr_seq;
+
+class i3c_managed_ddr_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_managed_ddr_cmd)
+  byte unsigned p_opcode; // input
+  bit[6:0] p_address; // input
+  bit[15:0] p_data[$]; // inout
+  int p_status; // output
+  function new(string name="i3c_managed_ddr_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_managed_ddr_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_opcode=src.p_opcode;
+    p_address=src.p_address;
+    p_data=src.p_data;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_managed_ddr_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_opcode!==other.p_opcode) return 0;
+    if(p_address!==other.p_address) return 0;
+    if(p_data!==other.p_data) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.managed_ddr(p_opcode,
+      p_address,
+      p_data,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_managed_ddr_cmd) i3c_managed_ddr_seq;
+
+class i3c_flow_ddr_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_flow_ddr_cmd)
+  byte unsigned p_opcode; // input
+  bit[6:0] p_address; // input
+  bit p_write_ack; // input
+  bit p_early; // input
+  bit p_crc_after_stop; // input
+  int unsigned p_max_read; // input
+  bit[15:0] p_data[$]; // inout
+  int unsigned p_transferred; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_flow_ddr_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_flow_ddr_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_opcode=src.p_opcode;
+    p_address=src.p_address;
+    p_write_ack=src.p_write_ack;
+    p_early=src.p_early;
+    p_crc_after_stop=src.p_crc_after_stop;
+    p_max_read=src.p_max_read;
+    p_data=src.p_data;
+    p_transferred=src.p_transferred;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_flow_ddr_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_opcode!==other.p_opcode) return 0;
+    if(p_address!==other.p_address) return 0;
+    if(p_write_ack!==other.p_write_ack) return 0;
+    if(p_early!==other.p_early) return 0;
+    if(p_crc_after_stop!==other.p_crc_after_stop) return 0;
+    if(p_max_read!==other.p_max_read) return 0;
+    if(p_data!==other.p_data) return 0;
+    if(p_transferred!==other.p_transferred) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.flow_ddr(p_opcode,
+      p_address,
+      p_write_ack,
+      p_early,
+      p_crc_after_stop,
+      p_max_read,
+      p_data,
+      p_transferred,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_flow_ddr_cmd) i3c_flow_ddr_seq;
+
+class i3c_endxfer_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_endxfer_cmd)
+  bit p_broadcast; // input
+  bit p_rd; // input
+  bit[6:0] p_address; // input
+  byte unsigned p_subcommand; // input
+  byte unsigned p_value; // inout
+  bit p_ok; // output
+  function new(string name="i3c_endxfer_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_endxfer_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_broadcast=src.p_broadcast;
+    p_rd=src.p_rd;
+    p_address=src.p_address;
+    p_subcommand=src.p_subcommand;
+    p_value=src.p_value;
+    p_ok=src.p_ok;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_endxfer_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_broadcast!==other.p_broadcast) return 0;
+    if(p_rd!==other.p_rd) return 0;
+    if(p_address!==other.p_address) return 0;
+    if(p_subcommand!==other.p_subcommand) return 0;
+    if(p_value!==other.p_value) return 0;
+    if(p_ok!==other.p_ok) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.endxfer(p_broadcast,
+      p_rd,
+      p_address,
+      p_subcommand,
+      p_value,
+      p_ok);
+    if(!p_ok) status=2;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_endxfer_cmd) i3c_endxfer_seq;
+
+class i3c_set_endxfer_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_set_endxfer_cmd)
+  bit p_broadcast; // input
+  bit[6:0] p_address; // input
+  byte unsigned p_setting; // input
+  bit p_ok; // output
+  function new(string name="i3c_set_endxfer_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_set_endxfer_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_broadcast=src.p_broadcast;
+    p_address=src.p_address;
+    p_setting=src.p_setting;
+    p_ok=src.p_ok;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_set_endxfer_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_broadcast!==other.p_broadcast) return 0;
+    if(p_address!==other.p_address) return 0;
+    if(p_setting!==other.p_setting) return 0;
+    if(p_ok!==other.p_ok) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.set_endxfer(p_broadcast,
+      p_address,
+      p_setting,
+      p_ok);
+    if(!p_ok) status=2;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_set_endxfer_cmd) i3c_set_endxfer_seq;
+
+class i3c_configured_ddr_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_configured_ddr_cmd)
+  byte unsigned p_opcode; // input
+  bit[6:0] p_address; // input
+  byte unsigned p_setting; // input
+  bit p_write_ack; // input
+  bit p_early; // input
+  int unsigned p_max_read; // input
+  bit[15:0] p_words[$]; // inout
+  int unsigned p_count; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_configured_ddr_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_configured_ddr_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_opcode=src.p_opcode;
+    p_address=src.p_address;
+    p_setting=src.p_setting;
+    p_write_ack=src.p_write_ack;
+    p_early=src.p_early;
+    p_max_read=src.p_max_read;
+    p_words=src.p_words;
+    p_count=src.p_count;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_configured_ddr_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_opcode!==other.p_opcode) return 0;
+    if(p_address!==other.p_address) return 0;
+    if(p_setting!==other.p_setting) return 0;
+    if(p_write_ack!==other.p_write_ack) return 0;
+    if(p_early!==other.p_early) return 0;
+    if(p_max_read!==other.p_max_read) return 0;
+    if(p_words!==other.p_words) return 0;
+    if(p_count!==other.p_count) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.configured_ddr(p_opcode,
+      p_address,
+      p_setting,
+      p_write_ack,
+      p_early,
+      p_max_read,
+      p_words,
+      p_count,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_configured_ddr_cmd) i3c_configured_ddr_seq;
+
+// Keep a dependent series on one sequencer. Results are independent copies.
+class i3c_chain_seq extends uvm_sequence #(i3c_item);
+  `uvm_object_utils(i3c_chain_seq)
+  i3c_item requests[$],results[$];
+  bit stop_on_error=1;
+  int first_error;
+  function new(string name="i3c_chain_seq");
+    super.new(name);
+  endfunction
+  virtual function void prepare_step(int unsigned index_in_chain,i3c_item q);
+  endfunction
+  virtual task body();
+    i3c_item q;
+    first_error=-1;
+    results.delete();
+    foreach(requests[i]) if(requests[i]==null) `uvm_fatal("CHAIN","Null request")
+    if(!requests.size()) return;
+    lock();
+    foreach(requests[i]) begin
+      if(!$cast(q,requests[i].clone()) || q==null)
+        `uvm_fatal("CHAIN","Clone failed")
+      prepare_step(i,q);
+      start_item(q);
+      finish_item(q);
+      results.push_back(q);
+      if(q.completion!=i3c_item::OK) begin
+        if(first_error<0) first_error=i;
+        if(stop_on_error || q.aborted) break;
+      end
+    end
+    unlock();
+  endtask
+endclass
