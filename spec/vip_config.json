@@ -35,5 +35,22 @@
   "peer_features": "I3C target capability, ENDXFER and HDR-DDR responses",
   "peer_constraints": "Use pull-ups and matching flow-control capabilities. A read needs a queued payload.",
   "decoder": "SDR segments and HDR-DDR symbols",
-  "decoder_config": "Sample resolved SDA often enough to see all DDR edges and exit transitions. CRC and parity fields contain observed bits."
+  "decoder_config": "Sample resolved SDA often enough to see all DDR edges and exit transitions. CRC and parity fields contain observed bits.",
+  "stimulus_classes": [
+    "i3c_block_seq",
+    "i3c_private_read_seq",
+    "i3c_private_write_seq",
+    "i3c_rstdaa_seq",
+    "i3c_error_seq"
+  ],
+  "observed_coverpoints": [
+    "read_en",
+    "restarted",
+    "header_ack",
+    "hdr",
+    "terminated",
+    "rejected",
+    "has_crc"
+  ],
+  "injection": "UNKNOWN_DATA"
 }

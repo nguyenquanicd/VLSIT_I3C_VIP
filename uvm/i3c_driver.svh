@@ -22,7 +22,13 @@ class i3c_driver extends uvm_driver #(i3c_item);
           do cfg.vif.tick(); while(cfg.vif.rst_n!==1);
           fork
             begin
-              if(req.extended_mode)
+              if(req.inj!=i3c_item::NO_FAULT) begin
+                cfg.vif.idle();
+                req.exp_chk_id=i3c_chk_pkg::CHECK_ID;
+                cfg.vif.sda_oe=1; cfg.vif.sda_out='x;
+                cfg.vif.tick();
+                cfg.vif.idle();
+              end else if(req.extended_mode)
                 cfg.vif.transfer_block(req.opt_addr, req.opt_read_en, req.opt_broadcast,
                                        req.words,req.masks,req.responses,req.status);
               else cfg.vif.transfer(req.addr, req.data, req.result);
