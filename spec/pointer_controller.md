@@ -26,3 +26,7 @@ Status 0 indicates link completion, 1 invalid arguments, 2 header NACK, 3 timeou
 ```
 
 Size the UVM driver watchdog for the entire operation. Runtime qualification remains NOT_RUN.
+
+## Mixed SDR message lists
+
+See [Schedule pointer and direct I3C SDR messages with one deadline](sdr_train.md). Runtime qualification remains NOT_RUN.

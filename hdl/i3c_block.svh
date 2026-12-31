@@ -563,9 +563,9 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
     input int unsigned max_bytes,attempts,budget,
     output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
     output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
-    output int unsigned transferred,status);
+    output int unsigned transferred,status,elapsed);
   bit done;
-  pointer_sent=0;
+  elapsed=0; pointer_sent=0;
   incoming.delete(); event_headers.delete(); event_bytes.delete();
   event_lengths.delete(); event_codes.delete(); loss_bits.delete();
   transferred=0; status=1;
@@ -635,7 +635,7 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
         end
         done=1;
       end
-      repeat(budget) sample_edge();
+      repeat(budget) begin sample_edge(); elapsed++; end
       wait(rst_n!==1);
     join_any
     disable fork;
@@ -650,10 +650,10 @@ task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
     output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
     output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
     output int unsigned transferred,status);
-  int unsigned unused;
+  int unsigned unused,elapsed;
   sdr_window(0,0,0,0,unused,dest,rd,outgoing,read_count,allowed,with_data,
              allow_join,max_bytes,attempts,budget,incoming,event_headers,event_bytes,
-             event_lengths,event_codes,loss_bits,transferred,status);
+             event_lengths,event_codes,loss_bits,transferred,status,elapsed);
 endtask
 
 task automatic register_sdr(input bit [6:0] dest,input bit rd,input longint unsigned offset,
@@ -664,10 +664,11 @@ task automatic register_sdr(input bit [6:0] dest,input bit rd,input longint unsi
     output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
     output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
     output int unsigned pointer_sent,transferred,status);
+  int unsigned elapsed;
   sdr_window(1,offset,pointer_bytes,lsb_first,pointer_sent,dest,rd,outgoing,
              read_count,allowed,with_data,allow_join,max_bytes,attempts,budget,
              incoming,event_headers,event_bytes,event_lengths,event_codes,
-             loss_bits,transferred,status);
+             loss_bits,transferred,status,elapsed);
 endtask
 
 
@@ -898,4 +899,67 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
     end
     stop_bus();
   end
+endtask
+
+
+// Ordered private SDR messages. Every message acquires the bus independently.
+task automatic sdr_train(input bit [6:0] targets[$],input bit reads[$],
+    input int unsigned lengths[$],input longint unsigned offsets[$],
+    input int unsigned pointer_bytes[$],input bit lsb_first[$],
+    input logic [7:0] outgoing[$],input bit [127:0] allowed,with_data,
+    input bit allow_join,input int unsigned max_bytes,attempts,budget,
+    output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
+    output int unsigned event_lengths[$],event_codes[$],loss_bits[$],event_owners[$],
+    output int unsigned counts[$],pointers[$],codes[$],elapsed_ticks[$],
+    output int unsigned completed,status);
+  longint unsigned write_bytes,read_bytes;
+  int unsigned remaining,pos;
+  incoming.delete(); event_headers.delete(); event_bytes.delete();
+  event_lengths.delete(); event_codes.delete(); loss_bits.delete(); event_owners.delete();
+  counts.delete(); pointers.delete(); codes.delete(); elapsed_ticks.delete();
+  completed=0; status=1;
+  if(!targets.size() || reads.size()!=targets.size() || lengths.size()!=targets.size() ||
+     offsets.size()!=targets.size() || pointer_bytes.size()!=targets.size() ||
+     lsb_first.size()!=targets.size() || !attempts || !budget) return;
+  write_bytes=0; read_bytes=0;
+  foreach(targets[i]) begin
+    longint unsigned limit;
+    if(!legal_da(targets[i]) || $isunknown({lengths[i],offsets[i],pointer_bytes[i]}) ||
+       !lengths[i] || pointer_bytes[i]>4) return;
+    if(pointer_bytes[i]) begin
+      limit=64'd1<<(8*pointer_bytes[i]);
+      if(offsets[i]>=limit || lengths[i]>limit-offsets[i]) return;
+    end else if(offsets[i]) return;
+    if(reads[i]) read_bytes+=lengths[i];
+    else write_bytes+=lengths[i];
+    if(write_bytes>outgoing.size() || read_bytes>32'h7fffffff) return;
+  end
+  if(write_bytes!=outgoing.size()) return;
+  foreach(outgoing[i]) if($isunknown(outgoing[i])) return;
+  remaining=budget; pos=0;
+  foreach(targets[i]) begin
+    logic [7:0] tx_q[$],rx_q[$],headers[$],payload[$];
+    int unsigned sizes[$],event_status[$],losses[$];
+    int unsigned pointer_count,transferred,rc,elapsed;
+    if(!remaining) begin status=3; return; end
+    if(!reads[i]) tx_q=outgoing[pos:pos+lengths[i]-1];
+    sdr_window(pointer_bytes[i]!=0,offsets[i],pointer_bytes[i],lsb_first[i],
+               pointer_count,targets[i],reads[i],tx_q,reads[i]?lengths[i]:0,
+               allowed,with_data,allow_join,max_bytes,attempts,remaining,
+               rx_q,headers,payload,sizes,event_status,losses,transferred,rc,elapsed);
+    foreach(rx_q[j]) incoming.push_back(rx_q[j]);
+    foreach(headers[j]) begin
+      event_headers.push_back(headers[j]); event_owners.push_back(i);
+      event_lengths.push_back(sizes[j]); event_codes.push_back(event_status[j]);
+      loss_bits.push_back(losses[j]);
+    end
+    foreach(payload[j]) event_bytes.push_back(payload[j]);
+    counts.push_back(transferred); pointers.push_back(pointer_count);
+    codes.push_back(rc); elapsed_ticks.push_back(elapsed);
+    if(rc) begin status=rc; return; end
+    completed++;
+    if(!reads[i]) pos+=lengths[i];
+    remaining-=elapsed;
+  end
+  status=0;
 endtask

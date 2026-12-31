@@ -108,3 +108,7 @@ See [Track dynamic addresses and identity confirmation from passive I3C traffic]
 ## Grouped identity reads
 
 See [Collect I3C identities through multi-target directed CCC reads](spec/identity_group.md). Runtime qualification remains NOT_RUN.
+
+## Mixed SDR message lists
+
+See [Schedule pointer and direct I3C SDR messages with one deadline](spec/sdr_train.md). Runtime qualification remains NOT_RUN.

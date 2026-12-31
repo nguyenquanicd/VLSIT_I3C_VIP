@@ -39,3 +39,7 @@ This service covers private SDR traffic. An event arriving while a different con
 ## Incremental discovery
 
 See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded assignment and partial reservations.
+
+## Mixed SDR message lists
+
+See [Schedule pointer and direct I3C SDR messages with one deadline](sdr_train.md). Runtime qualification remains NOT_RUN.

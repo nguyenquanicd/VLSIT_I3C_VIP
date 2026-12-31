@@ -995,3 +995,128 @@ class i3c_identity_group_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_identity_group_cmd) i3c_identity_group_seq;
+
+class i3c_sdr_train_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_sdr_train_cmd)
+  bit [6:0] p_targets[$]; // input
+  bit p_reads[$]; // input
+  int unsigned p_lengths[$]; // input
+  longint unsigned p_offsets[$]; // input
+  int unsigned p_pointer_bytes[$]; // input
+  bit p_lsb_first[$]; // input
+  logic [7:0] p_outgoing[$]; // input
+  bit [127:0] p_allowed; // input
+  bit [127:0] p_with_data; // input
+  bit p_allow_join; // input
+  int unsigned p_max_bytes; // input
+  int unsigned p_attempts; // input
+  int unsigned p_budget; // input
+  logic [7:0] p_incoming[$]; // output
+  logic [7:0] p_event_headers[$]; // output
+  logic [7:0] p_event_bytes[$]; // output
+  int unsigned p_event_lengths[$]; // output
+  int unsigned p_event_codes[$]; // output
+  int unsigned p_loss_bits[$]; // output
+  int unsigned p_event_owners[$]; // output
+  int unsigned p_counts[$]; // output
+  int unsigned p_pointers[$]; // output
+  int unsigned p_codes[$]; // output
+  int unsigned p_elapsed_ticks[$]; // output
+  int unsigned p_completed; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_sdr_train_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_sdr_train_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_targets=src.p_targets;
+    p_reads=src.p_reads;
+    p_lengths=src.p_lengths;
+    p_offsets=src.p_offsets;
+    p_pointer_bytes=src.p_pointer_bytes;
+    p_lsb_first=src.p_lsb_first;
+    p_outgoing=src.p_outgoing;
+    p_allowed=src.p_allowed;
+    p_with_data=src.p_with_data;
+    p_allow_join=src.p_allow_join;
+    p_max_bytes=src.p_max_bytes;
+    p_attempts=src.p_attempts;
+    p_budget=src.p_budget;
+    p_incoming=src.p_incoming;
+    p_event_headers=src.p_event_headers;
+    p_event_bytes=src.p_event_bytes;
+    p_event_lengths=src.p_event_lengths;
+    p_event_codes=src.p_event_codes;
+    p_loss_bits=src.p_loss_bits;
+    p_event_owners=src.p_event_owners;
+    p_counts=src.p_counts;
+    p_pointers=src.p_pointers;
+    p_codes=src.p_codes;
+    p_elapsed_ticks=src.p_elapsed_ticks;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_sdr_train_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_targets!==other.p_targets) return 0;
+    if(p_reads!==other.p_reads) return 0;
+    if(p_lengths!==other.p_lengths) return 0;
+    if(p_offsets!==other.p_offsets) return 0;
+    if(p_pointer_bytes!==other.p_pointer_bytes) return 0;
+    if(p_lsb_first!==other.p_lsb_first) return 0;
+    if(p_outgoing!==other.p_outgoing) return 0;
+    if(p_allowed!==other.p_allowed) return 0;
+    if(p_with_data!==other.p_with_data) return 0;
+    if(p_allow_join!==other.p_allow_join) return 0;
+    if(p_max_bytes!==other.p_max_bytes) return 0;
+    if(p_attempts!==other.p_attempts) return 0;
+    if(p_budget!==other.p_budget) return 0;
+    if(p_incoming!==other.p_incoming) return 0;
+    if(p_event_headers!==other.p_event_headers) return 0;
+    if(p_event_bytes!==other.p_event_bytes) return 0;
+    if(p_event_lengths!==other.p_event_lengths) return 0;
+    if(p_event_codes!==other.p_event_codes) return 0;
+    if(p_loss_bits!==other.p_loss_bits) return 0;
+    if(p_event_owners!==other.p_event_owners) return 0;
+    if(p_counts!==other.p_counts) return 0;
+    if(p_pointers!==other.p_pointers) return 0;
+    if(p_codes!==other.p_codes) return 0;
+    if(p_elapsed_ticks!==other.p_elapsed_ticks) return 0;
+    if(p_completed!==other.p_completed) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.sdr_train(p_targets,
+      p_reads,
+      p_lengths,
+      p_offsets,
+      p_pointer_bytes,
+      p_lsb_first,
+      p_outgoing,
+      p_allowed,
+      p_with_data,
+      p_allow_join,
+      p_max_bytes,
+      p_attempts,
+      p_budget,
+      p_incoming,
+      p_event_headers,
+      p_event_bytes,
+      p_event_lengths,
+      p_event_codes,
+      p_loss_bits,
+      p_event_owners,
+      p_counts,
+      p_pointers,
+      p_codes,
+      p_elapsed_ticks,
+      p_completed,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_sdr_train_cmd) i3c_sdr_train_seq;

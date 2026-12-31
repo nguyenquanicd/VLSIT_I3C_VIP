@@ -42,3 +42,7 @@ These are application stimulus policies. Runtime qualification remains NOT_RUN.
 ## Controller pointer transfers
 
 See [controller API and sequence](pointer_controller.md) for pointer byte order, write handling and repeated START reads.
+
+## Mixed SDR message lists
+
+See [Schedule pointer and direct I3C SDR messages with one deadline](sdr_train.md). Runtime qualification remains NOT_RUN.
