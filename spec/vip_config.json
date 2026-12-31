@@ -69,9 +69,11 @@
     "i3c_ccc_identity_seq",
     "i3c_receive_event_seq",
     "i3c_arbitrated_sdr_seq",
-    "i3c_join_discover_seq"
+    "i3c_join_discover_seq",
+    "i3c_remap_dynamic_seq"
   ],
   "monitor_extension": "HDR-DDR integrity and SDR parity",
   "responder_api": "post_key",
-  "responder_policy": "Command-specific read data"
+  "responder_policy": "Command-specific read data",
+  "address_remap": "Cycle-aware SETNEWDA plans, directed identity confirmation and interrupted move reservations"
 }

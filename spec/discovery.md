@@ -32,3 +32,7 @@ UVM sequences include i3c_daa_discover_seq, i3c_set_dynamic_seq, i3c_ccc_identit
 ## Incremental discovery
 
 See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded assignment and partial reservations.
+
+## Dynamic address changes
+
+See [address remapping](remap.md) for SETNEWDA permutations, temporary slots and identity confirmation after each move.

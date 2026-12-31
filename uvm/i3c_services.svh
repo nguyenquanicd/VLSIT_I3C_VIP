@@ -765,3 +765,77 @@ class i3c_join_discover_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_join_discover_cmd) i3c_join_discover_seq;
+
+
+class i3c_remap_dynamic_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_remap_dynamic_cmd)
+  bit [6:0] p_original[$]; // input
+  bit [6:0] p_desired[$]; // input
+  logic [63:0] p_identities[$]; // input
+  bit [127:0] p_occupied; // input
+  bit [127:0] p_spares; // input
+  bit p_execute_plan; // input
+  int unsigned p_budget; // input
+  int unsigned p_owners[$]; // output
+  bit [6:0] p_destinations[$]; // output
+  bit [6:0] p_current[$]; // output
+  bit [127:0] p_reserved; // output
+  int unsigned p_completed; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_remap_dynamic_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_remap_dynamic_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_original=src.p_original;
+    p_desired=src.p_desired;
+    p_identities=src.p_identities;
+    p_occupied=src.p_occupied;
+    p_spares=src.p_spares;
+    p_execute_plan=src.p_execute_plan;
+    p_budget=src.p_budget;
+    p_owners=src.p_owners;
+    p_destinations=src.p_destinations;
+    p_current=src.p_current;
+    p_reserved=src.p_reserved;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_remap_dynamic_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_original!==other.p_original) return 0;
+    if(p_desired!==other.p_desired) return 0;
+    if(p_identities!==other.p_identities) return 0;
+    if(p_occupied!==other.p_occupied) return 0;
+    if(p_spares!==other.p_spares) return 0;
+    if(p_execute_plan!==other.p_execute_plan) return 0;
+    if(p_budget!==other.p_budget) return 0;
+    if(p_owners!==other.p_owners) return 0;
+    if(p_destinations!==other.p_destinations) return 0;
+    if(p_current!==other.p_current) return 0;
+    if(p_reserved!==other.p_reserved) return 0;
+    if(p_completed!==other.p_completed) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.remap_dynamic(p_original,
+      p_desired,
+      p_identities,
+      p_occupied,
+      p_spares,
+      p_execute_plan,
+      p_budget,
+      p_owners,
+      p_destinations,
+      p_current,
+      p_reserved,
+      p_completed,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_remap_dynamic_cmd) i3c_remap_dynamic_seq;

@@ -81,3 +81,7 @@ See [private SDR transfers with pending IBI or Hot-Join](spec/arbitration.md).
 ## Incremental discovery
 
 See [Hot-Join and discovery](spec/join_discovery.md) for event arbitration, bounded assignment and partial reservations.
+
+## Dynamic address changes
+
+See [address remapping](spec/remap.md) for SETNEWDA permutations, temporary slots and identity confirmation after each move.

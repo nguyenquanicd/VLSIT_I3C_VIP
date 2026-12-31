@@ -42,3 +42,7 @@ assigned and identities contain corresponding ACKed addresses and 64-bit PID/BCR
 | 8 | No candidate left, including exact pool fill |
 
 The controller invalidates cached HDR capabilities and ENDXFER settings when assigning an address, on reset, and for address changes issued through ccc_write. Check UVM completion before consuming outputs. A driver abort can interrupt result publication. Functional qualification remains pending.
+
+## Dynamic address changes
+
+See [address remapping](remap.md) for SETNEWDA permutations, temporary slots and identity confirmation after each move.

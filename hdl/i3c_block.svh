@@ -694,3 +694,105 @@ task automatic join_discover(input bit [127:0] candidates,occupied,allowed,with_
   identities=accepted; reserved=held;
   foreach(accepted[i]) assigned.push_back(pool[i]);
 endtask
+
+
+// Last progress survives cancellation of the calling sequence. Reset
+// invalidates the address inventory, just as it does on the target side.
+bit [127:0] remap_reserved;
+bit [6:0] remap_current[$];
+int unsigned remap_completed;
+bit remap_uncertain;
+always @(negedge rst_n) begin
+  remap_reserved=0; remap_current.delete(); remap_completed=0; remap_uncertain=0;
+end
+
+// Order moves into vacant slots first. A closed cycle needs one temporary
+// address outside the desired set. One spare can serve multiple cycles.
+task automatic remap_dynamic(input bit [6:0] original[$],desired[$],
+    input logic [63:0] identities[$],input bit [127:0] occupied,spares,
+    input bit execute_plan,input int unsigned budget,
+    output int unsigned owners[$],output bit [6:0] destinations[$],current[$],
+    output bit [127:0] reserved,output int unsigned completed,status);
+  bit [127:0] used,goals,initial_slots;
+  bit [6:0] simulated[$],temporary;
+  bit done;
+  int remaining;
+  owners.delete(); destinations.delete(); current.delete();
+  reserved=occupied; completed=0; status=1;
+  if(!original.size() || original.size()!=desired.size() ||
+     original.size()!=identities.size() || (execute_plan && !budget)) return;
+  initial_slots=0; goals=0; remaining=0;
+  foreach(original[i]) begin
+    if(!legal_da(original[i]) || !legal_da(desired[i]) || initial_slots[original[i]] ||
+       goals[desired[i]] || $isunknown(identities[i])) return;
+    for(int j=0;j<i;j++) if(identities[j]==identities[i]) return;
+    initial_slots[original[i]]=1; goals[desired[i]]=1;
+    if(original[i]!=desired[i]) remaining++;
+  end
+  used=occupied|initial_slots; reserved=used;
+  current=original; simulated=original;
+  if(|(goals & occupied & ~initial_slots)) return;
+  temporary=0;
+  for(int i=8;i<120;i++) begin
+    if(legal_da(i[6:0]) && spares[i] && !used[i] && !goals[i]) begin
+      temporary=i[6:0]; break;
+    end
+  end
+  while(remaining) begin
+    int pick,waiting;
+    bit [6:0] dest;
+    pick=-1; waiting=-1;
+    foreach(simulated[i]) if(simulated[i]!=desired[i]) begin
+      if(waiting<0) waiting=i;
+      if(!used[desired[i]]) begin pick=i; break; end
+    end
+    if(pick<0) begin
+      if(!temporary || used[temporary]) begin
+        owners.delete(); destinations.delete(); status=8; return;
+      end
+      pick=waiting; dest=temporary;
+    end else begin dest=desired[pick]; remaining--; end
+    owners.push_back(pick); destinations.push_back(dest);
+    used[simulated[pick]]=0; used[dest]=1; simulated[pick]=dest;
+  end
+  if(!execute_plan) begin status=0; return; end
+  if(rst_n!==1) begin status=6; return; end
+  remap_reserved=reserved; remap_current=original;
+  remap_completed=0; remap_uncertain=0;
+  done=0;
+  fork begin
+    fork
+      begin
+        logic [63:0] observed;
+        status=0;
+        // Validate every current identity before the first mutation.
+        foreach(original[i]) begin
+          ccc_identity(original[i],observed,status);
+          if(status) break;
+          if(observed!==identities[i]) begin status=9; break; end
+        end
+        if(!status) foreach(owners[j]) begin
+          bit [6:0] old_addr,new_addr;
+          bit [127:0] before_move;
+          old_addr=remap_current[owners[j]]; new_addr=destinations[j];
+          before_move=remap_reserved;
+          remap_reserved[new_addr]=1; remap_uncertain=1;
+          set_dynamic(0,old_addr,new_addr,before_move,status);
+          if(status) break;
+          ccc_identity(new_addr,observed,status);
+          if(status) break;
+          if(observed!==identities[owners[j]]) begin status=9; break; end
+          remap_current[owners[j]]=new_addr; remap_reserved[old_addr]=0;
+          remap_completed++; remap_uncertain=0;
+        end
+        done=1;
+      end
+      repeat(budget) sample_edge();
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done || rst_n!==1) begin idle(); status=rst_n===1?10:6; end
+  if(status==6) begin current.delete(); reserved=occupied; completed=0; return; end
+  current=remap_current; reserved=remap_reserved; completed=remap_completed;
+endtask
