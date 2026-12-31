@@ -165,3 +165,7 @@ See [Encode and decode I3C HDR-BT blocks across negotiated lanes](spec/hdr_bt_bl
 ## Managed HDR-BT writes
 
 See [Drive I3C HDR-BT writes from mode entry through target CRC acknowledgement](spec/hdr_bt_write.md). Runtime qualification remains NOT_RUN.
+
+## Managed HDR-BT reads
+
+See [Read I3C HDR-BT payloads with controller clocks and CRC verification](spec/hdr_bt_read.md). Runtime qualification remains NOT_RUN.

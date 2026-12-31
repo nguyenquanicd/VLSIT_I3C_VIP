@@ -31,6 +31,7 @@ interface i3c_responder_if  (
   import i3c_topology_pkg::*;
   import i3c_hdr_bt_pkg::*;
   wire [3:1] hdr_bt_sda_in;
+  logic [3:1] hdr_bt_sda_out,hdr_bt_sda_oe=0;
   bit hdr_bt_enable,hdr_bt_crc32_enable;
   time hdr_bt_response_delay=2ps;
   int unsigned hdr_bt_max_bytes=4096;
@@ -426,6 +427,7 @@ endfunction
   endtask
 
   task automatic idle();
+    hdr_bt_sda_oe=0;
     sda_out=0; sda_oe=0; direct_pending=0;
   endtask
 
@@ -924,7 +926,7 @@ endfunction
       end
       notify_request(q);
       if(enter_bt) begin
-        receive_hdr_bt_write();
+        receive_hdr_bt_message();
         return;
       end
       if(enter_hdr) begin
