@@ -949,3 +949,49 @@ class i3c_register_sdr_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_register_sdr_cmd) i3c_register_sdr_seq;
+
+
+class i3c_identity_group_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_identity_group_cmd)
+  bit [6:0] p_targets[$]; // input
+  bit p_skip_nack; // input
+  logic [63:0] p_identities[$]; // output
+  int unsigned p_codes[$]; // output
+  int unsigned p_completed; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_identity_group_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_identity_group_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_targets=src.p_targets;
+    p_skip_nack=src.p_skip_nack;
+    p_identities=src.p_identities;
+    p_codes=src.p_codes;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_identity_group_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_targets!==other.p_targets) return 0;
+    if(p_skip_nack!==other.p_skip_nack) return 0;
+    if(p_identities!==other.p_identities) return 0;
+    if(p_codes!==other.p_codes) return 0;
+    if(p_completed!==other.p_completed) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.identity_group(p_targets,
+      p_skip_nack,
+      p_identities,
+      p_codes,
+      p_completed,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_identity_group_cmd) i3c_identity_group_seq;

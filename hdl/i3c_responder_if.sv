@@ -262,7 +262,17 @@ endfunction
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87)))) begin
-        direct_pending=0; @(negedge scl); return;
+        @(negedge scl);
+        // A different target may be first in a directed identity read.
+        // Keep the CCC until the next repeated START or a terminating STOP.
+        if(direct_pending && ccc inside {8'h8d,8'h8e,8'h8f} && !$isunknown(h)) begin
+          forever begin
+            @(sda);
+            if(scl===1) begin restart=sda===0; break; end
+          end
+          if(restart) continue;
+        end
+        direct_pending=0; return;
       end
       @(negedge scl); sda_out=0; sda_oe=1; @(posedge scl); @(negedge scl); sda_oe=0;
       if(h==8'hfd && daa) begin
@@ -282,7 +292,10 @@ endfunction
       end
       private_regs=register_mode && assigned && h[7:1]==dynamic_addr &&
                    h[7:1]!=7'h7e && !direct_pending;
-      if(direct_pending && h[7:1]!=7'h7e) begin q.meta=ccc; direct_pending=0; end
+      if(direct_pending && h[7:1]!=7'h7e) begin
+        q.meta=ccc;
+        direct_pending=ccc inside {8'h8d,8'h8e,8'h8f};
+      end
       fork
         begin
           if(h[0]) begin

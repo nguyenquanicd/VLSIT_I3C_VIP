@@ -840,3 +840,62 @@ task automatic remap_dynamic(input bit [6:0] original[$],desired[$],
   if(status==6) begin current.delete(); reserved=occupied; completed=0; return; end
   current=remap_current; reserved=remap_reserved; completed=remap_completed;
 endtask
+
+// Collect each identity field across all responding targets before the
+// next CCC. A NACK can retire a single slot without discarding other reads.
+task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
+    output logic [63:0] identities[$],output int unsigned codes[$],
+    output int unsigned completed,status);
+  bit [127:0] used;
+  bit [7:0] cmd;
+  logic ack_level,tbit;
+  int unsigned live;
+  identities.delete(); codes.delete(); completed=0; status=1; used=0;
+  if(!targets.size()) return;
+  foreach(targets[i]) begin
+    if(!legal_da(targets[i]) || used[targets[i]]) return;
+    used[targets[i]]=1;
+  end
+  if(sda_in!==1 || scl!==1) begin status=3; return; end
+  live=targets.size(); status=0;
+  repeat(live) begin identities.push_back('x); codes.push_back(6); end
+  for(int c=0;c<3 && live;c++) begin
+    cmd=8'h8d+c;
+    header_level(8'hfc,ack_level);
+    if(ack_level!==0) begin
+      status=ack_level===1?2:5; stop_bus(); return;
+    end
+    for(int j=7;j>=0;j--) sdr(cmd[j],1);
+    sdr(~^cmd,1);
+    foreach(targets[i]) begin
+      int k;
+      if(codes[i]!=6) continue;
+      header_level({targets[i],1'b1},ack_level);
+      if(ack_level!==0) begin
+        status=ack_level===1?2:5;
+        codes[i]=status; live--;
+        if(skip_nack && status==2) continue;
+        stop_bus(); return;
+      end
+      k=c==0?63:(c==1?15:7);
+      for(int left=(c==0?6:1);left>0;left--) begin
+        for(int j=7;j>=0;j--) begin
+          tick(); scl=1; tick(); identities[i][k]=sda_in; k--; scl=0;
+        end
+        tick(); scl=1; tick(); tbit=sda_in;
+        if(left==1 || tbit!==1) begin sda_out=0; sda_oe=1; tick(); end
+        scl=0;
+        if(tbit!==(left>1)) begin
+          status=4; codes[i]=4; stop_bus(); return;
+        end
+      end
+      if(c==2) begin
+        if($isunknown(identities[i])) begin
+          status=4; codes[i]=4; stop_bus(); return;
+        end
+        codes[i]=0; completed++;
+      end
+    end
+    stop_bus();
+  end
+endtask

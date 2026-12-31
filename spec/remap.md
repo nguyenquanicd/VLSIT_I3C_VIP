@@ -61,3 +61,7 @@ Runtime qualification remains deferred.
 ## Passive inventory
 
 See [Track dynamic addresses and identity confirmation from passive I3C traffic](passive_inventory.md). Runtime qualification remains NOT_RUN.
+
+## Grouped identity reads
+
+See [Collect I3C identities through multi-target directed CCC reads](identity_group.md). Runtime qualification remains NOT_RUN.

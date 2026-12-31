@@ -235,6 +235,8 @@ class i3c_monitor extends uvm_monitor;
       if(item.repeated_end) pending_ccc=7;
       return;
     end
+    if(item.repeated_end && !item.malformed && item.read_en &&
+       cmd inside {8'h8d,8'h8e,8'h8f}) pending_ccc=cmd;
     if(item.header_ack!==1 || !(addr inside {[8:119]})) return;
     if(bindings.exists(addr)) begin
       item.target_identity=bindings[addr].identity;
