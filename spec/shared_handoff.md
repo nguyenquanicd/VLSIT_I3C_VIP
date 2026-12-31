@@ -6,7 +6,7 @@ Arm await_controller_role before sending the offer with handoff_controller_role.
 
 With automatic start disabled, the new controller waits for SDA low and then clocks that START. If the old controller sees no SCL falling edge within the activity window, it pulls SDA low and waits a second window for the successor to clock it. Set the window to at least 100 us and extend it to the negotiated activity time where applicable. When there is no successor drive, the former controller reclaims SCL and finishes the arbitrable header. This reports status 10. Status 0 reports observed takeover. Status 5 reports a bad or unresolved bus state, and status 6 reports reset. GETACCCR failures before relinquishing the bus return the status from the negotiation service. The assertion header NACKs a competing target event so ordinary event service can handle the next request. See [MIPI I3C Basic v1.2 Section 4.3.8.2.4](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=170).
 
-After the new endpoint takes over, use adopt_handoff_topology with a complete roster captured before handoff to seed its group membership cache. Other private transfers use the ordinary active-controller API. The digital model exposes the pull-up enable for bus resolution. It does not characterize analog thresholds, keeper behavior or flight times. Optional preparation CCC selectors and automatic activity-delay negotiation remain open.
+After the new endpoint takes over, use adopt_handoff_topology with a complete roster captured before handoff to seed its group membership cache. Other private transfers use the ordinary active-controller API. The digital model exposes the pull-up enable for bus resolution. It does not characterize analog thresholds, keeper behavior or flight times. The prepared handoff service can read the successor activity interval and use it for both CE3 windows.
 
 ~~~systemverilog
 
@@ -57,3 +57,7 @@ After the new endpoint takes over, use adopt_handoff_topology with a complete ro
 
 
 Runtime qualification remains NOT_RUN.
+
+## Prepared controller handoff
+
+See [Negotiate I3C secondary readiness and controller handoff delay](handoff_preparation.md). Runtime qualification remains NOT_RUN.

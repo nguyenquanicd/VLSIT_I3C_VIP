@@ -143,3 +143,100 @@ task automatic handoff_controller_role(input bit [6:0] candidate,input int unsig
   if(!finished || rst_n!==1) begin reset_handoff_role(); status=6; end
   role_transition=0;
 endtask
+
+// Read capabilities from the bus and poll state only when advertised.
+task automatic prepare_controller_handoff(input bit [6:0] candidate,
+    input device_list_t devices,input group_list_t groups,
+    input int unsigned readiness_attempts,input time poll_interval,
+    output handoff_profile_t profile,output time activity_window,output int unsigned status);
+  logic [7:0] bytes_q[$];
+  logic [15:0] target_status;
+  int unsigned announced;
+  bit ack,refreshed;
+  profile='0; activity_window=100us; status=1;
+  if(!legal_da(candidate) || group_members.exists(candidate) ||
+     !readiness_attempts || (shared_handoff && !controller_role_active)) return;
+  if(rst_n!==1) begin status=6; return; end
+  get_status(candidate,target_status,status);
+  if(status) return;
+  if(target_status[7:6]==2'b11) begin status=12; return; end
+
+  ccc_read_bytes(GETCAPS,candidate,2,4,bytes_q,status,0,0,1);
+  if(status && status!=2) return;
+  if(!status && bytes_q.size()>=3 && bytes_q[2][4]) begin
+    ccc_read_bytes(GETCAPS,candidate,1,2,bytes_q,status,1,ROLE_SELECTOR,1);
+    if(status && status!=2) return;
+    if(!status) begin
+      profile.capabilities_valid=1;
+      profile.crcaps1=bytes_q[0];
+      if(bytes_q.size()==2) begin
+        profile.capabilities2_valid=1;
+        profile.crcaps2=bytes_q[1];
+      end
+    end
+  end
+
+  ccc_read_bytes(GETMXDS,candidate,2,5,bytes_q,status,0,0,1);
+  if(status && status!=2) return;
+  if(!status && !(bytes_q.size() inside {2,5})) begin status=5; return; end
+  if(!status && bytes_q[0][3]) begin
+    ccc_read_bytes(GETMXDS,candidate,1,1,bytes_q,status,1,ROLE_SELECTOR,1);
+    if(status && status!=2) return;
+    if(!status) begin
+      time requested;
+      profile.delay_valid=1;
+      profile.crhdly=bytes_q[0];
+      requested=activity_interval(profile.crhdly[1:0]);
+      if(requested>activity_window) activity_window=requested;
+      if(profile.crhdly[2]) begin
+        octet_t command;
+        command=8'h02+{6'b0,profile.crhdly[1:0]};
+        retry_header(8'hfc,4,ack);
+        if(!ack) begin status=11; return; end
+        for(int j=7;j>=0;j--) sdr(command[j],1);
+        sdr(~^command,1);
+        stop_bus();
+      end
+    end
+  end
+
+  status=0;
+  if(!profile.capabilities2_valid || !(|profile.crcaps2[3:2])) return;
+  for(int i=0;i<readiness_attempts;i++) begin
+    ccc_read_bytes(GETSTATUS,candidate,2,2,bytes_q,status,1,ROLE_SELECTOR,1);
+    if(status) return;
+    profile.precr_valid=1; profile.precr={bytes_q[0],bytes_q[1]};
+    if(profile.precr[0] && !refreshed) begin
+      if(!devices.size()) begin status=13; return; end
+      announce_topology(devices,groups,announced,status);
+      if(status) return;
+      refreshed=1;
+    end else if(!profile.precr[1:0]) return;
+    if(i+1<readiness_attempts && poll_interval) #(poll_interval);
+  end
+  status=13;
+endtask
+
+task automatic prepare_and_handoff_controller_role(input bit [6:0] candidate,
+    input device_list_t devices,input group_list_t groups,input int unsigned readiness_attempts,
+    input time poll_interval,input int unsigned offer_budget,input time overlap,
+    output handoff_profile_t profile,output logic [7:0] reply,output int unsigned status);
+  time window;
+  bit finished;
+  status=1; profile='0; reply='x;
+  if(!shared_handoff || !controller_role_active || role_transition) return;
+  if(rst_n!==1) begin status=6; return; end
+  fork begin
+    fork
+      begin
+        prepare_controller_handoff(candidate,devices,groups,readiness_attempts,poll_interval,
+                                   profile,window,status);
+        if(!status) handoff_controller_role(candidate,offer_budget,overlap,window,reply,status);
+        finished=1;
+      end
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!finished || rst_n!==1) begin reset_handoff_role(); status=6; end
+endtask

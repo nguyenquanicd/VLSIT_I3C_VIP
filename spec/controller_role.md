@@ -8,7 +8,7 @@ With exclusive access to the active controller interface, call offer_controller_
 
 offer_controller_role reports status 0 for a valid reply followed by commit, 1 for invalid arguments, 2 for a header NACK, 3 for bus busy or deadline, 5 for a bad reply or unknown bus sample, 6 for reset, 7 for an intervening arbitration winner, and 9 for deliberate cancellation of a valid reply. When an offer is committed, the responder increments role_offers_committed. Its GETACCCR notification provides the reply in data and the commit flag in side[0]. The passive item helper get_controller_role_reply checks the reply and reports commit or repeated START independently of the responder.
 
-Use commit_offer clear to cancel a valid reply without relinquishing ownership. For a resolved shared bus, use handoff_controller_role to commit the offer and execute the SCL handoff and recovery. Preparation CCC formats for controller capabilities and readiness remain open.
+Use commit_offer clear to cancel a valid reply without relinquishing ownership. For a resolved shared bus, use handoff_controller_role to commit the offer and execute the SCL handoff and recovery. The preparation service reads controller capabilities and readiness before making the offer.
 
 ~~~systemverilog
 
@@ -44,3 +44,7 @@ Runtime qualification remains NOT_RUN.
 ## Shared controller handoff
 
 See [Hand off resolved I3C controller pins and recover through CE3](shared_handoff.md). Runtime qualification remains NOT_RUN.
+
+## Prepared controller handoff
+
+See [Negotiate I3C secondary readiness and controller handoff delay](handoff_preparation.md). Runtime qualification remains NOT_RUN.

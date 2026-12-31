@@ -6,6 +6,21 @@ package i3c_topology_pkg;
   typedef bit [6:0] address_t;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
+  localparam octet_t GETSTATUS=8'h90, GETMXDS=8'h94, GETCAPS=8'h95, ROLE_SELECTOR=8'h91;
+  typedef struct packed {
+    bit capabilities_valid,capabilities2_valid,delay_valid,precr_valid;
+    logic [7:0] crcaps1,crcaps2,crhdly;
+    logic [15:0] precr;
+  } handoff_profile_t;
+
+  function automatic time activity_interval(input bit [1:0] state_id);
+    case(state_id)
+      2'd0: return 1us;
+      2'd1: return 100us;
+      2'd2: return 2ms;
+      default: return 50ms;
+    endcase
+  endfunction
 
   typedef struct packed {
     address_t dynamic_addr;

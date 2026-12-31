@@ -32,21 +32,6 @@ interface i3c_responder_if  (
   bit capture_topology;
   topology advertised_topology=new();
 
-  function automatic void receive_topology(input packet q);
-    payload_t bytes;
-    if(!q.data.size() || $isunknown(q.data[0][7:0])) return;
-    if(!q.code && q.data.size()==1 && q.data[0] inside {8'h06,8'h07,8'h2c})
-      advertised_topology.clear();
-    if(!(q.data[0] inside {DEFTGTS,DEFGRPA})) return;
-    q.meta=q.data[0];
-    if(q.code) return;
-    foreach(q.data[i]) if(i) bytes.push_back(q.data[i][7:0]);
-    case(q.meta[7:0])
-      DEFTGTS: if(!advertised_topology.accept_targets(bytes)) q.code=2;
-      DEFGRPA: if(!advertised_topology.accept_group(bytes)) q.code=2;
-      default: ;
-    endcase
-  endfunction
   mailbox #(packet) requests=new();
   mailbox #(packet) replies=new();
   bit blocking_reply=0;
@@ -232,6 +217,45 @@ endfunction
   bit ibi_enabled=1,join_enabled=1;
   bit reset_role_request_enabled,role_request_enabled;
   bit role_ready;
+  bit role_precr_enable,role_delay_enable,role_capabilities_enable;
+  bit role_capabilities_byte2,role_set_activity;
+  bit [1:0] role_activity_state,bus_activity_hint;
+  octet_t role_caps1,role_caps2,role_status_vendor;
+  time role_topology_processing;
+  realtime role_processing_until;
+  bit role_stale,role_waiting_groups;
+  logic [7:0] handoff_selector;
+  bit handoff_selector_seen;
+
+  function automatic bit role_delayed();
+    return role_waiting_groups || $realtime<role_processing_until;
+  endfunction
+
+  function automatic bit mark_role_deep_sleep();
+    if(!controller_capable() || !role_precr_enable || !role_capabilities_enable ||
+       !role_capabilities_byte2 || !role_caps2[2]) return 0;
+    role_stale=1; role_waiting_groups=0;
+    advertised_topology.clear();
+    return 1;
+  endfunction
+
+  function automatic bit role_ccc(input bit [7:0] command);
+    return command inside {GETSTATUS,GETMXDS,GETCAPS};
+  endfunction
+
+  function automatic bit role_read_supported(input bit [7:0] command);
+    if(!handoff_selector_seen) return command!=GETMXDS ||
+        (controller_capable() && role_delay_enable) || bcr[0];
+    if(command==GETSTATUS && handoff_selector===8'h00)
+      return getstatus_enable || controller_capable();
+    if(!controller_capable() || handoff_selector!==ROLE_SELECTOR) return 0;
+    case(command)
+      GETSTATUS: return role_precr_enable;
+      GETMXDS: return role_delay_enable;
+      GETCAPS: return role_capabilities_enable;
+      default: return 0;
+    endcase
+  endfunction
   bit share_with_controller;
   wire local_controller_drives;
   longint unsigned role_offers_committed;
@@ -247,6 +271,35 @@ endfunction
 
   function automatic bit controller_capable();
     return bcr[7:6]==2'b01;
+  endfunction
+  function automatic void receive_topology(input packet q);
+    payload_t bytes;
+    if(!q.data.size() || $isunknown(q.data[0][7:0])) return;
+    if(!q.code && q.data.size()==1 && q.data[0] inside {8'h06,8'h07,8'h2c})
+      advertised_topology.clear();
+    if(!(q.data[0] inside {DEFTGTS,DEFGRPA})) return;
+    q.meta=q.data[0];
+    if(q.code) return;
+    foreach(q.data[i]) if(i) bytes.push_back(q.data[i][7:0]);
+    case(q.meta[7:0])
+      DEFTGTS: begin
+        if(!advertised_topology.accept_targets(bytes)) q.code=2;
+        else if(controller_capable()) begin
+          role_stale=0;
+          role_waiting_groups=role_capabilities_enable && role_caps1[1] &&
+                              !advertised_topology.complete();
+          role_processing_until=$realtime+role_topology_processing;
+        end
+      end
+      DEFGRPA: begin
+        if(!advertised_topology.accept_group(bytes)) q.code=2;
+        else if(controller_capable()) begin
+          if(advertised_topology.complete()) role_waiting_groups=0;
+          role_processing_until=$realtime+role_topology_processing;
+        end
+      end
+      default: ;
+    endcase
   endfunction
   function automatic bit directed_event_ccc(input byte unsigned code);
     return code inside {8'h80,8'h81};
@@ -452,7 +505,10 @@ endfunction
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
       group_match=group_capacity && assigned && !$isunknown(h) &&
                   group_addresses[h[7:1]];
-      if(h==8'hfc) begin daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0; end
+      if(h==8'hfc) begin
+        daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
+        handoff_selector_seen=0; handoff_selector='x;
+      end
       if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
@@ -461,9 +517,13 @@ endfunction
            !(direct_pending && group_capacity && ccc==8'h9b &&
              (h[0] || $countones(group_addresses)>=group_capacity)) &&
            !(direct_pending && group_capacity && ccc==8'h9c && h[0]) &&
-           !(direct_pending && group_capacity && ccc==8'h95 && (!h[0] || !group_getcaps_format1)) &&
+           !(direct_pending && role_ccc(ccc) && (controller_capable() || handoff_selector_seen) &&
+             (!h[0] || !role_read_supported(ccc))) &&
+           !(direct_pending && group_capacity && ccc==GETCAPS && (!h[0] ||
+             (!group_getcaps_format1 && !handoff_selector_seen))) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
-           !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready)) &&
+           !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready ||
+             role_stale || role_delayed())) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
            !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b)) &&
            !(target_reset_enable && direct_pending && ccc==8'h9a && !rstact_target_ack(h[0]))))) begin
@@ -471,7 +531,7 @@ endfunction
         // A different target may be first in a directed identity read.
         // Keep the CCC until the next repeated START or a terminating STOP.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,8'h91}) || directed_event_ccc(ccc) ||
-                              (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc) ||
+                              (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                               (target_reset_enable && ccc==8'h9a) || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
           forever begin
@@ -510,7 +570,7 @@ endfunction
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
-                       (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc) ||
+                       (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                        (target_reset_enable && ccc==8'h9a) || group_ccc_continues(ccc);
       end
       fork
@@ -521,12 +581,33 @@ endfunction
               r=new();
               for(int i=0;i<read_bytes;i++)
                 r.data.push_back(reg_byte((register_pointer+i)%register_capacity));
-            end else if(group_ccc_read_target(h) && q.meta==8'h95) begin
+            end else if(handoff_selector_seen && handoff_selector===ROLE_SELECTOR &&
+                       role_ccc(q.meta[7:0])) begin
+              r=new();
+              case(q.meta[7:0])
+                GETSTATUS: begin
+                  r.data.push_back(role_status_vendor);
+                  r.data.push_back({6'b0,role_delayed(),role_stale});
+                end
+                GETMXDS: r.data.push_back({5'b0,role_set_activity,role_activity_state});
+                GETCAPS: begin
+                  r.data.push_back({6'b0,role_caps1[1:0]});
+                  if(role_capabilities_byte2) r.data.push_back({4'b0,role_caps2[3:2],1'b0,role_caps2[0]});
+                end
+                default: ;
+              endcase
+            end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable())) begin
               bit [1:0] advertised;
               advertised=group_capacity>=3?2'd3:group_capacity[1:0];
               r=new();
               r.data.push_back(32'(enable_hdr));
               r.data.push_back(32'({2'b00,advertised,4'h2}));
+              if(controller_capable() && (role_capabilities_enable || role_precr_enable))
+                r.data.push_back(8'h10);
+            end else if(q.meta==GETMXDS && controller_capable()) begin
+              r=new();
+              r.data.push_back({4'd12,role_delay_enable,3'b0});
+              r.data.push_back(8'h00);
             end else if(q.meta==8'h91) begin
               r=new(); r.data.push_back({dynamic_addr,~^dynamic_addr});
             end else if(q.meta inside {8'h8d,8'h8e,8'h8f}) begin
@@ -549,7 +630,7 @@ endfunction
                 8'h82: r.data.push_back(whole_reset_return);
                 default: r.data.push_back(reset_action_valid?reset_action:8'h80);
               endcase
-            end else if(getstatus_enable && getstatus_format1 && q.meta==8'h90) begin
+            end else if((getstatus_enable || controller_capable()) && getstatus_format1 && q.meta==GETSTATUS) begin
               bit pending_ibi;
               foreach(event_queue[i]) if(!event_queue[i].hot) pending_ibi=1;
               r=new(); r.data.push_back(status_vendor);
@@ -587,6 +668,11 @@ endfunction
             if(h==8'hfc && q.data.size()>1) begin
               getstatus_format1=0;
               group_getcaps_format1=0;
+              if(role_ccc(ccc)) begin
+                handoff_selector_seen=1;
+                handoff_selector=q.data.size()==2 && !q.code ? v : 'x;
+                getstatus_format1=ccc==GETSTATUS && handoff_selector===8'h00;
+              end
             end
             if(target_reset_enable && h==8'hfc && ccc==8'h9a && q.data.size()>1) begin
               rstact_direct_valid=q.data.size()==2 && !q.code;
@@ -652,7 +738,8 @@ endfunction
           q.meta=8'h2c;
         end
       end
-      if(capture_topology && q.write && !enter_hdr) begin
+      if((capture_topology || (controller_capable() && role_precr_enable)) &&
+         q.write && !enter_hdr) begin
         if(h==8'hfc) receive_topology(q);
         else if(!q.code) begin
           if(q.meta inside {8'h87,8'h88}) advertised_topology.clear();
@@ -669,8 +756,15 @@ endfunction
           apply_length_limit(q,1);
         end else if(h!=8'hfc && q.meta inside {8'h89,8'h8a}) apply_length_limit(q,0);
       end
-      if(getstatus_enable && getstatus_format1 && !q.write && q.meta==8'h90 &&
+      if((getstatus_enable || controller_capable()) && getstatus_format1 && !q.write && q.meta==GETSTATUS &&
          q.count==2 && !q.code) status_protocol_error=0;
+      if(q.write && !q.code && !enter_hdr) begin
+        if(h==8'hfc && q.data.size()==1 && q.data[0] inside {[8'h02:8'h05]}) begin
+          bus_activity_hint=2'(q.data[0]-8'h02);
+          q.meta=q.data[0];
+        end else if(h!=8'hfc && !q.data.size() && q.meta inside {[8'h82:8'h85]})
+          bus_activity_hint=2'(q.meta-8'h82);
+      end
       if(q.write && !enter_hdr && ((h==8'hfc && q.data.size() && q.data[0] inside {8'h00,8'h01}) ||
               (h!=8'hfc && directed_event_ccc(q.meta[7:0])))) begin
         int mask_index;
@@ -853,6 +947,7 @@ endfunction
     reset_escalation=action==8'h01 && whole_target_reset_supported;
     if(action!=0) begin
       reset_epoch++; advertised_topology.clear(); last_role_response='x;
+      role_stale=0; role_waiting_groups=0; role_processing_until=0; bus_activity_hint=0;
       daa=0; ccc=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
       status_protocol_error=0;
       event_queue.delete();
@@ -921,6 +1016,7 @@ endfunction
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
       target_reset_patterns=0; last_target_reset=0;
       role_offers_committed=0; last_role_response='x;
+      role_stale=0; role_waiting_groups=0; role_processing_until=0; bus_activity_hint=0;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();

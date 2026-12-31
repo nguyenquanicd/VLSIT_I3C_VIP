@@ -29,7 +29,7 @@ class i3c_transfer extends uvm_sequence_item;
   bit [127:0] observed_group_members,reset_targets;
   logic [6:0] assigned_group;
   logic [63:0] target_identity;
-  logic [7:0] observed_ccc;
+  logic [7:0] observed_ccc,observed_defining;
   function bit get_length_word(output logic [15:0] length,
       output logic [7:0] ibi_length,output bit has_ibi);
     length='x; ibi_length='x; has_ibi=0;
@@ -57,9 +57,27 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  function bit get_handoff_preparation(output logic [15:0] value,output int unsigned count);
+    value='x; count=0;
+    if(hdr || aborted_by_reset || malformed || !read_en || header_ack!==1 ||
+       observed_defining!==i3c_topology_pkg::ROLE_SELECTOR || words.size()!=ninth.size()) return 0;
+    case(observed_ccc)
+      i3c_topology_pkg::GETSTATUS: if(words.size()!=2) return 0;
+      i3c_topology_pkg::GETMXDS: if(words.size()!=1) return 0;
+      i3c_topology_pkg::GETCAPS: if(!(words.size() inside {1,2})) return 0;
+      default: return 0;
+    endcase
+    foreach(words[i])
+      if($isunknown(words[i][7:0]) || ninth[i]!==bit'(i+1<words.size())) return 0;
+    count=words.size();
+    value=count==2?{words[0][7:0],words[1][7:0]}:{8'b0,words[0][7:0]};
+    return 1;
+  endfunction
+
   function bit get_status_word(output logic [15:0] word);
     word='x;
     if(hdr || aborted_by_reset || malformed || observed_ccc!==8'h90 ||
+       observed_defining===i3c_topology_pkg::ROLE_SELECTOR ||
        !read_en || header_ack!==1 || words.size()!=2 || ninth.size()!=2 ||
        ninth[0]!==1 || ninth[1]!==0 || $isunknown({words[0][7:0],words[1][7:0]})) return 0;
     word={words[0][7:0],words[1][7:0]};
@@ -80,7 +98,8 @@ class i3c_transfer extends uvm_sequence_item;
     malformed=source.malformed;
     start_cycle=source.start_cycle;
     target_identity=source.target_identity; identity_confirmed=source.identity_confirmed;
-    observed_ccc=source.observed_ccc; assigned_address=source.assigned_address;
+    observed_ccc=source.observed_ccc; observed_defining=source.observed_defining;
+    assigned_address=source.assigned_address;
     address_conflict=source.address_conflict;
     group_addressed=source.group_addressed;
     target_reset_pattern=source.target_reset_pattern;
@@ -112,7 +131,8 @@ class i3c_transfer extends uvm_sequence_item;
     i3c_transfer other;
     if(!$cast(other,rhs) || other==null) return 0;
     if(target_identity!==other.target_identity || identity_confirmed!=other.identity_confirmed ||
-       observed_ccc!==other.observed_ccc || assigned_address!==other.assigned_address ||
+       observed_ccc!==other.observed_ccc || observed_defining!==other.observed_defining ||
+       assigned_address!==other.assigned_address ||
        address_conflict!=other.address_conflict) return 0;
     if(group_addressed!=other.group_addressed || target_reset_pattern!=other.target_reset_pattern ||
        observed_group_members!=other.observed_group_members || reset_targets!=other.reset_targets ||
@@ -320,6 +340,15 @@ class i3c_monitor extends uvm_monitor;
         if(!accepted) begin item.malformed=1; item.reason="Invalid topology announcement"; end
         return;
       end
+      if(item.observed_ccc inside {8'h90,8'h94,8'h95} && item.words.size()==2) begin
+        if(item.ninth.size()!=2 || $isunknown(item.words[1][7:0]) ||
+           item.ninth[1]!==~^item.words[1][7:0]) return;
+        item.observed_defining=item.words[1][7:0];
+        if(item.repeated_end) begin
+          pending_ccc=item.observed_ccc; pending_defining=item.observed_defining;
+        end
+        return;
+      end
       if(item.observed_ccc inside {8'h2a,8'h9a}) begin
         if(item.words.size()!=2 || item.ninth.size()!=2 ||
            $isunknown(item.words[1][7:0]) ||
@@ -345,6 +374,7 @@ class i3c_monitor extends uvm_monitor;
     end
     if(!item.restarted) cmd='x;
     item.observed_ccc=cmd;
+    if(item.restarted) item.observed_defining=selector;
     if(item.header==8'hfd && cmd===8'h07) begin
       if(item.malformed || item.header_ack!==1 || item.words.size()!=9 ||
          item.ninth.size()!=1 || item.ninth[0]!==0 || (^item.words[8][7:0])!==1) return;
@@ -360,7 +390,9 @@ class i3c_monitor extends uvm_monitor;
       return;
     end
     if(item.repeated_end && !item.malformed && item.read_en &&
-       cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f}) pending_ccc=cmd;
+       cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f,8'h90,8'h94,8'h95}) begin
+      pending_ccc=cmd; pending_defining=selector;
+    end
     if(item.repeated_end && !item.malformed && cmd inside {8'h9a,8'h9b,8'h9c}) begin
       pending_ccc=cmd;
       pending_defining=selector;

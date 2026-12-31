@@ -145,3 +145,7 @@ See [Model I3C controller role requests and GETACCCR offers](spec/controller_rol
 ## Shared controller handoff
 
 See [Hand off resolved I3C controller pins and recover through CE3](spec/shared_handoff.md). Runtime qualification remains NOT_RUN.
+
+## Prepared controller handoff
+
+See [Negotiate I3C secondary readiness and controller handoff delay](spec/handoff_preparation.md). Runtime qualification remains NOT_RUN.

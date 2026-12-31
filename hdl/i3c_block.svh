@@ -205,8 +205,9 @@ endtask
 // Read a directed CCC with a bounded number of target-terminated bytes.
 task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
     input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status,
-    input bit include_defining=0,input byte unsigned defining=0);
+    input bit include_defining=0,input byte unsigned defining=0,input bit retry_target=0);
   logic ack_level,tbit;
+  bit broadcast_nack;
   logic [7:0] received;
   status=1; payload.delete();
   if(!legal_da(dest) || !minimum || maximum<minimum) return;
@@ -220,9 +221,10 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
       sdr(~^defining,1);
     end
     header_level({dest,1'b1},ack_level);
-  end
+    if(retry_target && ack_level===1) header_level({dest,1'b1},ack_level);
+  end else broadcast_nack=1;
   if(ack_level!==0) begin
-    status=ack_level===1?2:5;
+    status=ack_level===1?(retry_target && broadcast_nack?11:2):5;
     stop_bus(); return;
   end
   status=4;
