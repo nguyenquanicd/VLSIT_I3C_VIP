@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 `include "i3c_topology.svh"
+`include "i3c_hdr_bt.svh"
 interface i3c_if(input logic clk, rst_n);
   timeunit 1ns; timeprecision 1ps;
   import i3c_topology_pkg::*;
+  import i3c_hdr_bt_pkg::*;
+  wire [3:1] hdr_bt_sda_in;
+  logic [3:1] hdr_bt_sda_out,hdr_bt_sda_oe=0;
   // Only the active agent calls idle and transfer. Wire inputs to external pins.
   logic scl;
   logic sda_out;
@@ -44,7 +48,7 @@ interface i3c_if(input logic clk, rst_n);
     sda_out=v; sda_oe=pp || !v; tick(); scl=1; tick(); scl=0;
   endtask
   task automatic idle();
-    scl='0; sda_out='0; sda_oe='0; scl=1;
+    scl='0; sda_out='0; sda_oe='0; hdr_bt_sda_oe='0; scl=1;
   endtask
   task automatic transfer(
     input bit [6:0] addr,
@@ -71,4 +75,5 @@ interface i3c_if(input logic clk, rst_n);
   `include "i3c_block.svh"
   `include "i3c_handoff.svh"
   `include "i3c_mlane.svh"
+  `include "i3c_hdr_bt_controller.svh"
 endinterface

@@ -19,7 +19,8 @@ package i3c_hdr_bt_pkg;
   } bt_header_t;
 
   typedef enum {BT_OK,BT_BAD_ARGUMENT,BT_TRUNCATED,BT_FRAMING,
-                BT_HEADER_PARITY,BT_NACK,BT_BAD_CRC,BT_CRC_UNVERIFIED} bt_status_t;
+                BT_HEADER_PARITY,BT_NACK,BT_BAD_CRC,BT_CRC_UNVERIFIED,
+                BT_TIMEOUT,BT_RESET,BT_TERMINATED,BT_BUS_BUSY,BT_CAPABILITY} bt_status_t;
   typedef enum {BT_DATA_BYTE,BT_TRANSITION_BYTE,BT_DATA_CONTROL} bt_byte_kind_t;
 
   function automatic int unsigned bt_data_lanes(input octet_t format);

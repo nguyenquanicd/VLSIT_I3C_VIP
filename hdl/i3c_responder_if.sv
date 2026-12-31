@@ -29,6 +29,11 @@ interface i3c_responder_if  (
   timeunit 1ns; timeprecision 1ps;
   import i3c_responder_pkg::*;
   import i3c_topology_pkg::*;
+  import i3c_hdr_bt_pkg::*;
+  wire [3:1] hdr_bt_sda_in;
+  bit hdr_bt_enable,hdr_bt_crc32_enable;
+  time hdr_bt_response_delay=2ps;
+  int unsigned hdr_bt_max_bytes=4096;
   bit capture_topology;
   topology advertised_topology=new();
 
@@ -599,7 +604,8 @@ endfunction
     forever begin
       logic [7:0] h,v;
       bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
-      enter_hdr=0;
+      bit enter_bt;
+      enter_hdr=0; enter_bt=0;
       q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
       group_match=group_capacity && assigned && !$isunknown(h) &&
@@ -701,15 +707,18 @@ endfunction
                 end
                 default: ;
               endcase
-            end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable())) begin
+            end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable() ||
+                                                 hdr_bt_enable)) begin
               bit [1:0] advertised;
+              bit role_selectors;
               advertised=group_capacity>=3?2'd3:group_capacity[1:0];
               r=new();
-              r.data.push_back(32'(enable_hdr));
-              r.data.push_back(32'({2'b00,advertised,4'h2}));
-              if(controller_capable() &&
-                 (role_capabilities_enable || role_precr_enable || controller_pass_back_enabled()))
-                r.data.push_back(8'h10);
+              role_selectors=controller_capable() &&
+                (role_capabilities_enable || role_precr_enable || controller_pass_back_enabled());
+              r.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
+              r.data.push_back({2'b00,advertised,4'h2});
+              if(role_selectors || hdr_bt_crc32_enable)
+                r.data.push_back({2'b0,hdr_bt_enable && hdr_bt_crc32_enable,role_selectors,4'b0});
             end else if(q.meta==GETMXDS && controller_capable()) begin
               r=new();
               r.data.push_back({4'd12,role_delay_enable,3'b0});
@@ -805,6 +814,9 @@ endfunction
               ccc=v; direct_pending=v[7];
               getstatus_format1=v==8'h90;
               group_getcaps_format1=v==8'h95;
+              if(v==8'h23) begin
+                @(negedge scl); enter_hdr=1; enter_bt=1; break;
+              end
               if(enable_hdr && v==8'h20 && !q.code) begin
                 @(negedge scl); enter_hdr=1; break;
               end
@@ -911,6 +923,10 @@ endfunction
         if(!restart) role_offers_committed++;
       end
       notify_request(q);
+      if(enter_bt) begin
+        receive_hdr_bt_write();
+        return;
+      end
       if(enter_hdr) begin
         fork
           hdr_target();
@@ -1180,6 +1196,8 @@ task automatic send_ibi(input byte unsigned payload[$],output bit accepted);
   end
   sda_oe=0;
 endtask
+
+  `include "i3c_hdr_bt_target.svh"
 
   longint unsigned last_ticket=0;
   task automatic notify_request(input packet q,input bit reactive=0);

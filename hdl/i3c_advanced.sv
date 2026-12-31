@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-`include "i3c_hdr_bt.svh"
 
 // Lane-level transport for preframed streams. Lane zero carries SDA.
 interface i3c_lanes_if #(parameter int LANES=2)(input logic ref_clk,

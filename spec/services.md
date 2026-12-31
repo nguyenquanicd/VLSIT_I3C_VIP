@@ -129,3 +129,7 @@ See [Configure and read back I3C HDR-BT group formats through MLANE](group_mlane
 ## HDR-BT block codec
 
 See [Encode and decode I3C HDR-BT blocks across negotiated lanes](hdr_bt_blocks.md). Runtime qualification remains NOT_RUN.
+
+## Managed HDR-BT writes
+
+See [Drive I3C HDR-BT writes from mode entry through target CRC acknowledgement](hdr_bt_write.md). Runtime qualification remains NOT_RUN.

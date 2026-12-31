@@ -79,3 +79,7 @@ See [Hand off resolved I3C controller pins and recover through CE3](shared_hando
 ## Prepared controller handoff
 
 See [Negotiate I3C secondary readiness and controller handoff delay](handoff_preparation.md). Runtime qualification remains NOT_RUN.
+
+## Managed HDR-BT writes
+
+See [Drive I3C HDR-BT writes from mode entry through target CRC acknowledgement](hdr_bt_write.md). Runtime qualification remains NOT_RUN.

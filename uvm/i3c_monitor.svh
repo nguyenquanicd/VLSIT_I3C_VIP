@@ -574,7 +574,7 @@ class i3c_monitor extends uvm_monitor;
   int count,octets,segment;
   bit in_daa;
   int identity_bits;
-  bit entering_hdr,ddr_mode;
+  bit entering_hdr,ddr_mode,entering_bt,bt_mode;
   logic [19:0] symbol;
   int symbol_bits,exit_drops;
   function void flush_decoder();
@@ -583,7 +583,7 @@ class i3c_monitor extends uvm_monitor;
   endfunction
 
   function void flush_frame_decoder();
-    entering_hdr=0; ddr_mode=0; symbol_bits=0; exit_drops=0;
+    entering_hdr=0; ddr_mode=0; entering_bt=0; bt_mode=0; symbol_bits=0; exit_drops=0;
     in_daa=0; identity_bits=0; frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction
 
@@ -725,6 +725,22 @@ class i3c_monitor extends uvm_monitor;
     bit start_seen,stop_seen,rise;
     logic value;
     if(observed_reset_suffix) return;
+    if(bt_mode) begin
+      if(p.scl!==last_scl) exit_drops=0;
+      else if(p.scl===0 && last_sda===1 && p.sda_in===0) exit_drops++;
+      last_scl=p.scl; last_sda=p.sda_in;
+      if(exit_drops>=4) begin
+        pending_ccc='x; pending_defining='x;
+        flush_frame_decoder(); last_scl=0; last_sda=0;
+      end
+      return;
+    end
+    if(entering_bt && p.scl===0) begin
+      publish(frame);
+      frame=null; entering_bt=0; bt_mode=1; exit_drops=0;
+      last_scl=0; last_sda=p.sda_in;
+      return;
+    end
     if(ddr_mode) begin decode_ddr(p); return; end
     if(entering_hdr && p.scl===0) begin
       publish(frame);
@@ -793,8 +809,10 @@ class i3c_monitor extends uvm_monitor;
       if(cfg.check_sdr_parity && !frame.read_en && value!==~^shift) begin
         frame.malformed=1; frame.reason="SDR write parity";
       end
-      if(frame.header==8'hfc && octets==1 && shift==8'h20 && frame.header_ack===1)
-        entering_hdr=1;
+      if(frame.header==8'hfc && octets==1 && frame.header_ack===1 && value===~^shift) begin
+        if(shift===8'h20) entering_hdr=1;
+        if(shift===8'h23) entering_bt=1;
+      end
     end
     octets++; count=0;
   endfunction
