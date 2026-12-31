@@ -87,7 +87,7 @@ task automatic handoff_controller_role(input bit [6:0] candidate,input int unsig
   bit finished,observed_start;
   status=1; reply='x;
   if(!shared_handoff || !controller_role_active || role_transition ||
-     !overlap || activity_window<100us) return;
+     (pass_back_armed && !borrowed_role_done) || !overlap || activity_window<100us) return;
   if(rst_n!==1) begin status=6; return; end
   role_transition=1;
   offer_controller_role(candidate,1,offer_budget,reply,status,1);
@@ -224,7 +224,8 @@ task automatic prepare_and_handoff_controller_role(input bit [6:0] candidate,
   time window;
   bit finished;
   status=1; profile='0; reply='x;
-  if(!shared_handoff || !controller_role_active || role_transition) return;
+  if(!shared_handoff || !controller_role_active || role_transition ||
+     (pass_back_armed && !borrowed_role_done)) return;
   if(rst_n!==1) begin status=6; return; end
   fork begin
     fork
@@ -239,4 +240,76 @@ task automatic prepare_and_handoff_controller_role(input bit [6:0] candidate,
     disable fork;
   end join
   if(!finished || rst_n!==1) begin reset_handoff_role(); status=6; end
+endtask
+
+// Called after the borrowed controller has restored any temporary bus settings.
+function automatic bit complete_borrowed_role(input topology current_topology=null);
+  if(!pass_back_armed || !borrowed_role_work_active || !controller_role_active ||
+     borrowed_role_done || rst_n!==1) return 0;
+  if(current_topology!=null && !current_topology.complete()) return 0;
+  updated_return_topology=current_topology;
+  borrowed_role_done=1;
+  return 1;
+endfunction
+
+task automatic borrow_controller_role(input address_t local_addr,input topology received_topology,
+    input time turnaround,lock_time,cas,overlap,poll_interval,
+    input int unsigned readiness_attempts,offer_budget,return_attempts,
+    output int unsigned status);
+  device_list_t roster,received_devices;
+  group_list_t groups;
+  topology return_topology;
+  address_t former;
+  handoff_profile_t profile;
+  logic [7:0] reply;
+  bit finished,roster_valid;
+  status=1;
+  if(!shared_handoff || pass_back_armed || controller_role_active ||
+     !valid_dynamic(local_addr) || received_topology==null || !overlap ||
+     turnaround>=overlap || overlap>=lock_time || !cas || !readiness_attempts ||
+     !offer_budget || !return_attempts) return;
+  if(rst_n!==1) begin status=6; return; end
+  pass_back_armed=1; borrowed_role_done=0; updated_return_topology=null;
+  fork begin
+    fork
+      begin
+        await_controller_role(turnaround,lock_time,cas,1,status);
+        if(!status) begin
+          // Snapshot the former controller before the work can refresh the roster.
+          roster_valid=received_topology.snapshot(received_devices);
+          if(roster_valid) begin
+            former=received_devices[0].dynamic_addr;
+            roster_valid=former!=local_addr && received_devices[0].bcr[7:6]==2'b01 &&
+                         received_topology.for_controller(local_addr,roster,groups);
+          end
+          if(!roster_valid) status=14;
+          else begin
+            void'(adopt_handoff_topology(received_topology));
+            borrowed_role_work_active=1;
+            wait(borrowed_role_done || !controller_role_active);
+            borrowed_role_work_active=0;
+            if(!controller_role_active) status=14;
+            else begin
+              return_topology=updated_return_topology;
+              if(return_topology!=null &&
+                 !return_topology.for_controller(local_addr,roster,groups)) status=14;
+              if(!status) repeat(return_attempts) begin
+                prepare_and_handoff_controller_role(former,roster,groups,readiness_attempts,
+                                                    poll_interval,offer_budget,overlap,
+                                                    profile,reply,status);
+                if(!status || !controller_role_active || status inside {1,6,14}) break;
+                if(poll_interval) #(poll_interval);
+              end
+            end
+          end
+        end
+        finished=1;
+      end
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!finished || rst_n!==1) begin reset_handoff_role(); status=6; end
+  pass_back_armed=0; borrowed_role_work_active=0;
+  borrowed_role_done=0; updated_return_topology=null;
 endtask

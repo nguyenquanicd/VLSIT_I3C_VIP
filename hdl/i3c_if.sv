@@ -14,12 +14,17 @@ interface i3c_if(input logic clk, rst_n);
   bit shared_handoff,reset_controller_role;
   bit controller_role_active,scl_drive_enabled,od_pullup_enabled;
   bit handoff_probe,role_transition;
+  bit pass_back_armed,borrowed_role_work_active;
+  bit borrowed_role_done;
+  topology updated_return_topology;
   wire observed_scl=shared_handoff?scl_bus_in:scl;
   wire shared_sda_oe=sda_oe && (scl_drive_enabled || handoff_probe);
 
   task automatic reset_handoff_role();
     idle();
     role_transition=0; handoff_probe=0;
+    pass_back_armed=0; borrowed_role_work_active=0;
+    borrowed_role_done=0; updated_return_topology=null;
     controller_role_active=reset_controller_role;
     scl_drive_enabled=reset_controller_role;
     od_pullup_enabled=reset_controller_role;

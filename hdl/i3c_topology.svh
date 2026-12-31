@@ -133,6 +133,35 @@ package i3c_topology_pkg;
         if(groups[g].members[addr]) groups.delete(g);
     endfunction
 
+    // Rebuild the roster under the new sender, retaining group descriptors.
+    function bit for_controller(input address_t new_controller,output device_list_t roster,
+                                output group_list_t definitions);
+      device_t promoted,former;
+      int new_index;
+      roster.delete(); definitions.delete();
+      if(!complete() || !valid_dynamic(new_controller)) return 0;
+      new_index=-1;
+      foreach(devices[i])
+        if(devices[i].dynamic_addr==new_controller && devices[i].dcr!=8'hff &&
+           devices[i].bcr[7:6]==2'b01) new_index=i;
+      if(new_index<0) return 0;
+      promoted=devices[new_index]; promoted.static_addr=7'h7e;
+      roster.push_back(promoted);
+      if(new_index!=0) begin
+        former=devices[0];
+        former.static_addr=0;
+        roster.push_back(former);
+      end
+      foreach(devices[i]) if(i!=0 && i!=new_index) roster.push_back(devices[i]);
+      foreach(groups[g]) begin
+        group_t entry;
+        entry=groups[g];
+        entry.members[new_controller]=0;
+        definitions.push_back(entry);
+      end
+      return 1;
+    endfunction
+
     function bit complete();
       return devices.size()!=0 && groups.num()==$countones(group_addresses);
     endfunction

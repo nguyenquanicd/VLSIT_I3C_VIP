@@ -61,3 +61,7 @@ Runtime qualification remains NOT_RUN.
 ## Prepared controller handoff
 
 See [Negotiate I3C secondary readiness and controller handoff delay](handoff_preparation.md). Runtime qualification remains NOT_RUN.
+
+## Automatic controller pass-back
+
+See [Return borrowed I3C controller role to the prior owner](controller_pass_back.md). Runtime qualification remains NOT_RUN.

@@ -8,7 +8,7 @@ When CRCAPS advertises deep sleep or processing delay, the active controller pol
 
 Status 11 reports a broadcast NACK in preparation, 12 reports that the secondary cannot participate, and 13 reports missing resynchronization data or readiness polling exhaustion. The shared-pin handoff service supplies the other status codes. With address tracking enabled, the passive monitor reports the defining byte and get_handoff_preparation extracts a correctly terminated reply.
 
-Configure event policy and line modes before calling this service. Automatic role pass-back and multi-lane conversion are separate protocol work still open.
+Configure event policy and line modes before calling this service. For automatic role pass-back, arm the borrower before capability discovery. Multi-lane conversion remains open.
 
 ~~~systemverilog
 
@@ -46,3 +46,7 @@ Configure event policy and line modes before calling this service. Automatic rol
 
 
 Runtime qualification remains NOT_RUN.
+
+## Automatic controller pass-back
+
+See [Return borrowed I3C controller role to the prior owner](controller_pass_back.md). Runtime qualification remains NOT_RUN.

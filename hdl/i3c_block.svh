@@ -567,7 +567,8 @@ task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_
   bit done;
   status=1; response='x;
   if(!legal_da(candidate) || group_members.exists(candidate) || !budget) return;
-  if(shared_handoff && (!controller_role_active || (commit_offer && !managed_stop))) return;
+  if(shared_handoff && (!controller_role_active ||
+     (commit_offer && (!managed_stop || (pass_back_armed && !borrowed_role_done))))) return;
   if(rst_n!==1) begin status=6; return; end
   if(observed_scl!==1 || sda_in!==1) begin status=3; return; end
   fork begin

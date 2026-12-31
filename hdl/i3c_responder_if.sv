@@ -252,12 +252,26 @@ endfunction
     case(command)
       GETSTATUS: return role_precr_enable;
       GETMXDS: return role_delay_enable;
-      GETCAPS: return role_capabilities_enable;
+      GETCAPS: return role_capabilities_enable || controller_pass_back_enabled();
       default: return 0;
     endcase
   endfunction
   bit share_with_controller;
   wire local_controller_drives;
+  wire local_pass_back_armed;
+
+  function automatic bit controller_pass_back_ready();
+    device_list_t roster;
+    group_list_t groups;
+    if(!controller_pass_back_enabled()) return 1;
+    if(!advertised_topology.snapshot(roster) || roster[0].dynamic_addr==dynamic_addr ||
+       roster[0].bcr[7:6]!=2'b01) return 0;
+    return advertised_topology.for_controller(dynamic_addr,roster,groups);
+  endfunction
+
+  function automatic bit controller_pass_back_enabled();
+    return share_with_controller && local_pass_back_armed===1;
+  endfunction
   longint unsigned role_offers_committed;
   logic [7:0] last_role_response;
 
@@ -523,7 +537,7 @@ endfunction
              (!group_getcaps_format1 && !handoff_selector_seen))) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
            !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready ||
-             role_stale || role_delayed())) &&
+             role_stale || role_delayed() || !controller_pass_back_ready())) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
            !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b)) &&
            !(target_reset_enable && direct_pending && ccc==8'h9a && !rstact_target_ack(h[0]))))) begin
@@ -592,7 +606,8 @@ endfunction
                 GETMXDS: r.data.push_back({5'b0,role_set_activity,role_activity_state});
                 GETCAPS: begin
                   r.data.push_back({6'b0,role_caps1[1:0]});
-                  if(role_capabilities_byte2) r.data.push_back({4'b0,role_caps2[3:2],1'b0,role_caps2[0]});
+                  if(role_capabilities_byte2 || controller_pass_back_enabled())
+                    r.data.push_back({4'b0,role_caps2[3:2],controller_pass_back_enabled(),role_caps2[0]});
                 end
                 default: ;
               endcase
@@ -602,7 +617,8 @@ endfunction
               r=new();
               r.data.push_back(32'(enable_hdr));
               r.data.push_back(32'({2'b00,advertised,4'h2}));
-              if(controller_capable() && (role_capabilities_enable || role_precr_enable))
+              if(controller_capable() &&
+                 (role_capabilities_enable || role_precr_enable || controller_pass_back_enabled()))
                 r.data.push_back(8'h10);
             end else if(q.meta==GETMXDS && controller_capable()) begin
               r=new();
@@ -738,7 +754,8 @@ endfunction
           q.meta=8'h2c;
         end
       end
-      if((capture_topology || (controller_capable() && role_precr_enable)) &&
+      if((capture_topology || controller_pass_back_enabled() ||
+          (controller_capable() && role_precr_enable)) &&
          q.write && !enter_hdr) begin
         if(h==8'hfc) receive_topology(q);
         else if(!q.code) begin
