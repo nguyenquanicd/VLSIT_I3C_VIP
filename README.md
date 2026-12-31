@@ -92,3 +92,7 @@ See [address remapping](spec/remap.md) for SETNEWDA permutations, temporary slot
 ## Base pin checks
 
 See the [property inventory](spec/pin_checks.md) for strict_pins configuration, signal assumptions and runtime status.
+
+## Shared register target
+
+See [private SDR and mapped HDR-DDR registers](spec/shared_registers.md) for cross-mode transfers, byte order and write protection.

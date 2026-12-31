@@ -53,3 +53,7 @@ See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded a
 ## Dynamic address changes
 
 See [address remapping](remap.md) for SETNEWDA permutations, temporary slots and identity confirmation after each move.
+
+## Shared register target
+
+See [private SDR and mapped HDR-DDR registers](shared_registers.md) for cross-mode transfers, byte order and write protection.

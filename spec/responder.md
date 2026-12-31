@@ -78,3 +78,7 @@ See [queued IBI, Hot-Join and early read termination](events.md).
 ## Controller arbitration
 
 See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
+
+## Shared register target
+
+See [private SDR and mapped HDR-DDR registers](shared_registers.md) for cross-mode transfers, byte order and write protection.

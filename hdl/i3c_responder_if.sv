@@ -98,6 +98,80 @@ endfunction
     sda_out=value; sda_oe=drive;
     @(scl); sample=sda; #1ps;
   endtask
+  // Optional byte store for private SDR and selected HDR-DDR commands.
+  typedef longint unsigned reg_addr_t;
+  typedef struct {
+    reg_addr_t base;
+    int unsigned words;
+    bit little_endian,read_only;
+  } hdr_window_t;
+  hdr_window_t hdr_windows[bit [6:0]];
+  logic [7:0] registers[reg_addr_t];
+  logic [7:0] register_fill='0;
+  bit register_mode,register_lsb_first,register_read_only;
+  reg_addr_t register_capacity,register_pointer;
+  int unsigned pointer_bytes,read_bytes;
+  longint unsigned register_reads,register_writes,rejected_writes;
+
+  function automatic void configure_registers(input int unsigned width_bytes,
+      input reg_addr_t capacity,input int unsigned max_read,
+      input bit lsb_first=0);
+    if(running || width_bytes<1 || width_bytes>4 || !capacity ||
+       capacity>(64'd1<<(8*width_bytes)) || !max_read || max_read>65535 ||
+       hdr_windows.num()) $fatal(1,"Invalid I3C register configuration");
+    register_mode=1; register_capacity=capacity; pointer_bytes=width_bytes;
+    register_lsb_first=lsb_first; read_bytes=max_read; register_pointer=0;
+  endfunction
+
+  function automatic void map_hdr_window(input bit [6:0] command,
+      input reg_addr_t base,input int unsigned words,
+      input bit little_endian=0,read_only=0);
+    if(running || !register_mode || !words || words>65535 ||
+       base>=register_capacity || 2*words>register_capacity-base ||
+       hdr_windows.exists(command)) $fatal(1,"Invalid I3C HDR window");
+    hdr_windows[command]='{base,words,little_endian,read_only};
+  endfunction
+
+  function automatic logic [7:0] reg_byte(input reg_addr_t addr);
+    return registers.exists(addr)?registers[addr]:register_fill;
+  endfunction
+
+  function automatic void finish_private(input packet q);
+    reg_addr_t addr;
+    if(!q.write) begin
+      register_pointer=(register_pointer+q.count)%register_capacity;
+      register_reads+=q.count;
+      return;
+    end
+    q.count=q.data.size();
+    if(!q.count) return;
+    addr=0;
+    if(q.count<pointer_bytes) q.code=8;
+    if(!q.code) for(int i=0;i<pointer_bytes;i++) begin
+      if(register_lsb_first) addr|=reg_addr_t'(q.data[i][7:0])<<(8*i);
+      else addr=(addr<<8)|q.data[i][7:0];
+    end
+    if(!q.code && (addr>=register_capacity ||
+       (q.count>pointer_bytes && register_read_only))) q.code=8;
+    if(q.code) begin rejected_writes++; return; end
+    for(int i=pointer_bytes;i<q.count;i++) begin
+      registers[addr]=q.data[i][7:0]; register_writes++;
+      addr=(addr+1)%register_capacity;
+    end
+    register_pointer=addr;
+  endfunction
+
+  function automatic void finish_hdr(input packet q,input hdr_window_t win);
+    if(!q.write) begin register_reads+=2*q.count; return; end
+    if(!q.code && (q.count>win.words || win.read_only || register_read_only)) q.code=8;
+    if(q.code) begin rejected_writes++; return; end
+    foreach(q.data[i]) begin
+      registers[win.base+2*i]=win.little_endian?q.data[i][7:0]:q.data[i][15:8];
+      registers[win.base+2*i+1]=win.little_endian?q.data[i][15:8]:q.data[i][7:0];
+      register_writes+=2;
+    end
+  endfunction
+
   task automatic hdr_target();
     packet q,r;
     logic [19:0] cmd;
@@ -105,7 +179,8 @@ endfunction
     logic [9:0] trailer;
     logic first,second,v;
     logic [4:0] crc;
-    bit rd,terminated;
+    bit rd,terminated,mapped;
+    hdr_window_t win;
     q=new();
     for(int i=19;i>=0;i--) edge_bit(0,0,cmd[i]);
     if(!assigned || cmd[9:3]!==dynamic_addr) begin
@@ -116,7 +191,18 @@ endfunction
     if(cmd[19:18]!==1 || cmd[1:0]!==ddr_parity(cmd[17:2]) || cmd[0]!==1 ||
        $isunknown(cmd)) q.code=2;
     crc=ddr_crc(31,cmd[17:2]);
-    if(rd && !take_key({1'b1,q.meta[7:0],q.address[6:0]},r)) next_reply(r);
+    mapped=register_mode && !$isunknown(cmd) && hdr_windows.exists(cmd[16:10]);
+    if(mapped) begin
+      win=hdr_windows[cmd[16:10]];
+      if(rd) begin
+        r=new();
+        for(int i=0;i<win.words;i++) begin
+          logic [7:0] a,b;
+          a=reg_byte(win.base+2*i); b=reg_byte(win.base+2*i+1);
+          r.data.push_back(win.little_endian?{b,a}:{a,b});
+        end
+      end else if(win.read_only || register_read_only) q.code=8;
+    end else if(rd && !take_key({1'b1,q.meta[7:0],q.address[6:0]},r)) next_reply(r);
     edge_bit(0,0,first);
     if((rd || write_ack) && (reject_next || q.code || (rd && !r.data.size()))) begin
       reject_next=0; edge_bit(0,0,v); q.code=6; notify_request(q); return;
@@ -159,6 +245,7 @@ endfunction
     end
     sda_oe=0; q.count=q.data.size();
     if(terminated && !q.code) q.code=7;
+    if(mapped) finish_hdr(q,win);
     notify_request(q);
   endtask
   task automatic respond();
@@ -166,7 +253,7 @@ endfunction
     do @(negedge sda); while(scl!==1);
     forever begin
       logic [7:0] h,v;
-      bit restart,enter_hdr,read_turnaround;
+      bit restart,enter_hdr,read_turnaround,private_regs;
       enter_hdr=0;
       q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
@@ -193,11 +280,17 @@ endfunction
         end else q.code=2;
         q.data.push_back(v); notify_request(q); return;
       end
+      private_regs=register_mode && assigned && h[7:1]==dynamic_addr &&
+                   h[7:1]!=7'h7e && !direct_pending;
       if(direct_pending && h[7:1]!=7'h7e) begin q.meta=ccc; direct_pending=0; end
       fork
         begin
           if(h[0]) begin
-            if(q.meta inside {8'h8d,8'h8e,8'h8f}) begin
+            if(private_regs) begin
+              r=new();
+              for(int i=0;i<read_bytes;i++)
+                r.data.push_back(reg_byte((register_pointer+i)%register_capacity));
+            end else if(q.meta inside {8'h8d,8'h8e,8'h8f}) begin
               r=new();
               case(q.meta)
                 8'h8d: for(int i=5;i>=0;i--) r.data.push_back(pid[i*8+:8]);
@@ -225,7 +318,7 @@ endfunction
             end
           end else forever begin
             read_byte(v); @(posedge scl);
-            if(sda!==~^v) q.code=2;
+            if($isunknown(v) || sda!==~^v) q.code=2;
             q.data.push_back(v);
             if(enable_hdr && h==8'hfc && q.data.size()==2) defining_byte=v;
             if(enable_hdr && ((q.meta==8'h92 && q.data.size()==1) ||
@@ -260,7 +353,9 @@ endfunction
         end
       join_any
       disable fork;
-      sda_oe=0; notify_request(q);
+      sda_oe=0;
+      if(private_regs) finish_private(q);
+      notify_request(q);
       if(enter_hdr) begin
         fork
           hdr_target();
@@ -410,6 +505,7 @@ endfunction
       disable fork;
       idle();
       daa=0; assigned=0; dynamic_addr=0; event_queue.delete();
+      register_pointer=0;
       arbitration_losses=0; event_nacks=0; accepted_events=0; event_timeouts=0;
       reset_epoch++;
       if(flush_on_reset) discard_queued();
