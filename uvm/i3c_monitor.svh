@@ -25,6 +25,9 @@ class i3c_transfer extends uvm_sequence_item;
   int unsigned segment;
   string reason;
   bit identity_confirmed,address_conflict;
+  bit group_addressed,target_reset_pattern;
+  bit [127:0] observed_group_members,reset_targets;
+  logic [6:0] assigned_group;
   logic [63:0] target_identity;
   logic [7:0] observed_ccc;
   function bit get_length_word(output logic [15:0] length,
@@ -67,6 +70,11 @@ class i3c_transfer extends uvm_sequence_item;
     target_identity=source.target_identity; identity_confirmed=source.identity_confirmed;
     observed_ccc=source.observed_ccc; assigned_address=source.assigned_address;
     address_conflict=source.address_conflict;
+    group_addressed=source.group_addressed;
+    target_reset_pattern=source.target_reset_pattern;
+    observed_group_members=source.observed_group_members;
+    reset_targets=source.reset_targets;
+    assigned_group=source.assigned_group;
     words=source.words;
     hdr=source.hdr;
     command=source.command;
@@ -94,6 +102,9 @@ class i3c_transfer extends uvm_sequence_item;
     if(target_identity!==other.target_identity || identity_confirmed!=other.identity_confirmed ||
        observed_ccc!==other.observed_ccc || assigned_address!==other.assigned_address ||
        address_conflict!=other.address_conflict) return 0;
+    if(group_addressed!=other.group_addressed || target_reset_pattern!=other.target_reset_pattern ||
+       observed_group_members!=other.observed_group_members || reset_targets!=other.reset_targets ||
+       assigned_group!==other.assigned_group) return 0;
     if(words!==other.words) return 0;
     if(hdr!==other.hdr) return 0;
     if(command!==other.command) return 0;
@@ -141,6 +152,12 @@ class i3c_transfer extends uvm_sequence_item;
     text={text,$sformatf(" repeated_end=%0h",repeated_end)};
     text={text,$sformatf(" ten_bit=%0h",ten_bit)};
     text={text,$sformatf(" segment=%0h",segment)};
+    if(group_addressed)
+      text={text,$sformatf(" group_members=%032h",observed_group_members)};
+    if(!$isunknown(assigned_group))
+      text={text,$sformatf(" assigned_group=%02h",assigned_group)};
+    if(target_reset_pattern)
+      text={text,$sformatf(" reset_invalidated=%032h",reset_targets)};
     text={text," ",reason};
     return text;
   endfunction
@@ -170,6 +187,11 @@ class i3c_transfer extends uvm_sequence_item;
     recorder.record_field("repeated_end",repeated_end,$bits(repeated_end),UVM_HEX);
     recorder.record_field("ten_bit",ten_bit,$bits(ten_bit),UVM_HEX);
     recorder.record_field("segment",segment,$bits(segment),UVM_HEX);
+    recorder.record_field("group_addressed",group_addressed,$bits(group_addressed),UVM_BIN);
+    recorder.record_field("observed_group_members",observed_group_members,$bits(observed_group_members),UVM_HEX);
+    recorder.record_field("assigned_group",assigned_group,$bits(assigned_group),UVM_HEX);
+    recorder.record_field("target_reset_pattern",target_reset_pattern,$bits(target_reset_pattern),UVM_BIN);
+    recorder.record_field("reset_targets",reset_targets,$bits(reset_targets),UVM_HEX);
     recorder.record_string("reason",reason);
   endfunction
   function new(string name="i3c_transfer");
@@ -196,7 +218,10 @@ class i3c_monitor extends uvm_monitor;
   protected binding_t bindings[da_t];
   protected logic [63:0] readback[da_t];
   protected bit [2:0] parts[da_t];
-  protected logic [7:0] pending_ccc;
+  protected logic [7:0] pending_ccc,pending_defining;
+  protected bit [127:0] groups[da_t];
+  protected logic [7:0] reset_by_address[da_t];
+  protected logic [7:0] broadcast_reset;
   function bit lookup_dynamic(input da_t address,output logic [63:0] identity,
                               output bit confirmed);
     identity='x; confirmed=0;
@@ -205,8 +230,31 @@ class i3c_monitor extends uvm_monitor;
     confirmed=bindings[address].confirmed && !bindings[address].conflict;
     return 1;
   endfunction
+  function bit lookup_group(input da_t address,output bit [127:0] members,
+                            output bit conflicted);
+    members='0; conflicted=0;
+    if(!groups.exists(address)) return 0;
+    members=groups[address];
+    conflicted=bindings.exists(address);
+    return 1;
+  endfunction
+
+  function void clear_reset_selection();
+    reset_by_address.delete();
+    broadcast_reset='x;
+  endfunction
+
+  function void forget_group_member(input da_t address);
+    foreach(groups[k]) begin
+      groups[k][address]=0;
+      if(!groups[k]) groups.delete(k);
+    end
+  endfunction
+
   function void clear_inventory();
-    bindings.delete(); readback.delete(); parts.delete(); pending_ccc='x;
+    bindings.delete(); readback.delete(); parts.delete(); groups.delete();
+    pending_ccc='x; pending_defining='x;
+    clear_reset_selection();
   endfunction
   function bit legal_dynamic(da_t addr);
     return addr>=8 && addr<120 && !(addr inside {7'h3e,7'h5e,7'h6e,7'h76});
@@ -220,25 +268,44 @@ class i3c_monitor extends uvm_monitor;
         entry.conflict=1; bindings[k].conflict=1;
       end
     end
+    if(groups.exists(addr)) entry.conflict=1;
     bindings[addr]=entry;
     item.address_conflict=entry.conflict;
     item.target_identity=entry.identity;
     item.identity_confirmed=entry.confirmed && !entry.conflict;
   endfunction
   function void track_segment(transfer_t item);
-    logic [7:0] cmd;
+    logic [7:0] cmd,selector;
     da_t addr,dest;
     binding_t entry;
-    cmd=pending_ccc; pending_ccc='x;
-    if(item.hdr || item.aborted_by_reset || $isunknown(item.header)) return;
+    if(item.aborted_by_reset || item.target_reset_pattern) return;
+    if(item.hdr) begin
+      if(!$isunknown(item.address)) tag_group(item,item.address[6:0]);
+      return;
+    end
+    cmd=pending_ccc; selector=pending_defining; pending_ccc='x; pending_defining='x;
+    if($isunknown(item.header)) return;
     addr=item.header[7:1];
     if(item.header==8'hfc) begin
       if(item.malformed || item.header_ack!==1 || !item.words.size() ||
          !item.ninth.size() || $isunknown(item.words[0][7:0]) ||
          item.ninth[0]!==~^item.words[0][7:0]) return;
       item.observed_ccc=item.words[0][7:0];
+      if(item.observed_ccc inside {8'h2a,8'h9a}) begin
+        if(item.words.size()!=2 || item.ninth.size()!=2 ||
+           $isunknown(item.words[1][7:0]) ||
+           item.ninth[1]!==~^item.words[1][7:0]) return;
+        if(item.observed_ccc==8'h2a && item.words[1][7:0] inside {0,1,2}) begin
+          broadcast_reset=item.words[1][7:0];
+          reset_by_address.delete();
+        end else if(item.observed_ccc==8'h9a && item.repeated_end) begin
+          pending_ccc=8'h9a; pending_defining=item.words[1][7:0];
+        end
+        return;
+      end
       if(item.words.size()!=1) return;
       if(item.observed_ccc==8'h06) clear_inventory();
+      else if(item.observed_ccc==8'h2c) groups.delete();
       else if(item.repeated_end && (item.observed_ccc[7] || item.observed_ccc==7))
         pending_ccc=item.observed_ccc;
       return;
@@ -253,14 +320,42 @@ class i3c_monitor extends uvm_monitor;
       for(int j=0;j<8;j++) entry.identity[63-8*j-:8]=item.words[j][7:0];
       if($isunknown(entry.identity)) return;
       entry.confirmed=1; entry.conflict=bindings.exists(dest);
-      forget_address(dest); item.assigned_address=dest;
+      forget_address(dest); forget_group_member(dest);
+      item.assigned_address=dest;
       bind_target(dest,entry,item);
       if(item.repeated_end) pending_ccc=7;
       return;
     end
     if(item.repeated_end && !item.malformed && item.read_en &&
        cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f}) pending_ccc=cmd;
-    if(item.header_ack!==1 || !(addr inside {[8:119]})) return;
+    if(item.repeated_end && !item.malformed && cmd inside {8'h9a,8'h9b,8'h9c}) begin
+      pending_ccc=cmd;
+      pending_defining=selector;
+    end
+    if(!(addr inside {[8:119]})) return;
+    tag_group(item,addr);
+    if(item.header_ack!==1) return;
+    if(!item.malformed && !item.read_en) begin
+      case(cmd)
+        8'h9a: if(!item.words.size() && selector inside {0,1,2} && !item.group_addressed)
+          reset_by_address[addr]=selector;
+        8'h9b: if(!item.group_addressed && item.words.size()==1 && item.ninth.size()==1 &&
+                   !$isunknown(item.words[0][7:0]) && item.words[0][0]===0 &&
+                   item.ninth[0]===~^item.words[0][7:0]) begin
+          dest=item.words[0][7:1];
+          if(legal_dynamic(dest) && dest!=addr && !bindings.exists(dest)) begin
+            groups[dest][addr]=1;
+            item.assigned_group=dest;
+          end else item.address_conflict=1;
+        end
+        8'h9c: if(!item.words.size()) begin
+          if(item.group_addressed) groups.delete(addr);
+          else forget_group_member(addr);
+        end
+        default: ;
+      endcase
+    end
+    if(item.group_addressed) return;
     if(bindings.exists(addr)) begin
       item.target_identity=bindings[addr].identity;
       item.address_conflict=bindings[addr].conflict;
@@ -279,6 +374,12 @@ class i3c_monitor extends uvm_monitor;
           entry.conflict=bindings[addr].conflict;
         end
         forget_address(addr);
+      end
+      if(dest!=addr) begin
+        forget_group_member(dest);
+        if(cmd==8'h88) foreach(groups[g]) if(groups[g][addr]) begin
+          groups[g][addr]=0; groups[g][dest]=1;
+        end
       end
       entry.conflict|=bindings.exists(dest); forget_address(dest);
       item.assigned_address=dest;
@@ -307,6 +408,12 @@ class i3c_monitor extends uvm_monitor;
         parts.delete(addr); readback.delete(addr);
       end
     end
+  endfunction
+  function void tag_group(transfer_t item,da_t address);
+    if(!groups.exists(address)) return;
+    item.group_addressed=1;
+    item.observed_group_members=groups[address];
+    item.address_conflict=bindings.exists(address);
   endfunction
   protected uvm_phase current_phase;
   function transfer_t begin_transfer(string label);
@@ -351,10 +458,17 @@ class i3c_monitor extends uvm_monitor;
     outstanding_ap=new("outstanding_ap",this); samples=new("samples",this);
   endfunction
   task run_phase(uvm_phase phase);
-    i3c_sample pkt;
     current_phase=phase;
     if(cfg.drain_time_ns) phase.phase_done.set_drain_time(this,cfg.drain_time_ns*1ns);
     flush_decoder();
+    fork
+      collect_samples();
+      watch_target_reset();
+    join
+  endtask
+
+  task collect_samples();
+    i3c_sample pkt;
     forever begin
       @(cfg.vif.mon);
       cycle_count++;
@@ -390,6 +504,10 @@ class i3c_monitor extends uvm_monitor;
   int symbol_bits,exit_drops;
   function void flush_decoder();
     clear_inventory();
+    flush_frame_decoder();
+  endfunction
+
+  function void flush_frame_decoder();
     entering_hdr=0; ddr_mode=0; symbol_bits=0; exit_drops=0;
     in_daa=0; identity_bits=0; frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction
@@ -416,7 +534,9 @@ class i3c_monitor extends uvm_monitor;
         if(!frame.terminated && !frame.rejected && !frame.has_crc) frame.malformed=1;
         publish(frame);
       end
-      flush_decoder(); last_scl=0; last_sda=0; return;
+      pending_ccc='x; pending_defining='x;
+      clear_reset_selection();
+      flush_frame_decoder(); last_scl=0; last_sda=0; return;
     end
     if(!changed || frame==null || frame.has_crc || frame.rejected) return;
     symbol[19-symbol_bits]=p.sda_in; symbol_bits++;
@@ -448,10 +568,87 @@ class i3c_monitor extends uvm_monitor;
       octets++; symbol_bits=0;
     end
   endfunction
+  bit [1:0] observed_reset_suffix;
+  time observed_reset_started;
+
+  function void publish_target_reset();
+    transfer_t item;
+    bit [127:0] visible;
+    logic [7:0] action;
+    visible='0;
+    if(frame!=null) begin
+      if(!frame.hdr && octets && count<=1) frame.repeated_end=1;
+      else begin frame.malformed=1; frame.reason="Interrupted by Target Reset Pattern"; end
+      publish(frame);
+    end
+    item=begin_transfer("target_reset");
+    item.target_reset_pattern=1;
+    item.started=observed_reset_started;
+    foreach(bindings[a]) visible[a]=1;
+    foreach(groups[g]) visible|=groups[g];
+    foreach(reset_by_address[a]) visible[a]=1;
+    for(int i=0;i<128;i++) begin
+      if(!visible[i]) continue;
+      action=reset_by_address.exists(i[6:0])?reset_by_address[i[6:0]]:broadcast_reset;
+      if(action!==8'h00) begin
+        item.reset_targets[i]=1;
+        forget_address(i[6:0]);
+        forget_group_member(i[6:0]);
+      end
+    end
+    pending_ccc='x; pending_defining='x;
+    clear_reset_selection();
+    flush_frame_decoder();
+    publish(item);
+  endfunction
+
+  task watch_target_reset();
+    logic previous_scl,previous_sda;
+    int unsigned transitions;
+    bit invalid;
+    realtime last_edge;
+    previous_scl=cfg.vif.scl;
+    previous_sda=cfg.vif.sda_in;
+    last_edge=$realtime;
+    forever begin
+      logic scl,sda;
+      @(cfg.vif.scl or cfg.vif.sda_in or negedge cfg.vif.rst_n);
+      scl=cfg.vif.scl; sda=cfg.vif.sda_in;
+      if(cfg.vif.rst_n!==1) begin
+        observed_reset_suffix=0; transitions=0; invalid=0;
+      end else if(scl!==previous_scl) begin
+        if(scl===0) begin
+          observed_reset_suffix=0;
+          transitions=0;
+          invalid=previous_scl!==1 || $isunknown(sda);
+        end else observed_reset_suffix=(scl===1 && !invalid && transitions==14 &&
+                          sda===1 && $realtime-last_edge>=32ns)?1:0;
+        last_edge=$realtime;
+      end else if(sda!==previous_sda) begin
+        if(scl===0) begin
+          if($isunknown({sda,previous_sda}) || $realtime-last_edge<32ns) invalid=1;
+          if(!transitions && sda===0) observed_reset_started=$time;
+          if((transitions || sda===0) && transitions<15) transitions++;
+        end else if(scl===1 && !$isunknown({sda,previous_sda})) begin
+          if(sda===0 && observed_reset_suffix==1 && $realtime-last_edge>=32ns)
+            observed_reset_suffix=2;
+          else begin
+            if(sda===1 && observed_reset_suffix==2 && $realtime-last_edge>=32ns)
+              publish_target_reset();
+            observed_reset_suffix=0;
+          end
+        end else observed_reset_suffix=0;
+        last_edge=$realtime;
+      end
+      previous_scl=scl; previous_sda=sda;
+    end
+  endtask
+
   function void decode_step(i3c_sample p);
 
     bit start_seen,stop_seen,rise;
     logic value;
+    if(observed_reset_suffix) return;
     if(ddr_mode) begin decode_ddr(p); return; end
     if(entering_hdr && p.scl===0) begin
       publish(frame);
@@ -472,6 +669,7 @@ class i3c_monitor extends uvm_monitor;
       return;
     end
     if(start_seen || stop_seen) begin
+      if(start_seen && frame==null && !segment) clear_reset_selection();
       if(frame!=null) begin
         frame.repeated_end=start_seen;
         if(in_daa && frame.header==8'hfd && frame.header_ack===1 &&
@@ -483,7 +681,12 @@ class i3c_monitor extends uvm_monitor;
         publish(frame); frame=null; segment++;
       end
       identity_bits=0;
-      if(stop_seen) begin in_daa=0; prior_ten=0; segment=0; return; end
+      if(stop_seen) begin
+        clear_reset_selection();
+        pending_ccc='x; pending_defining='x;
+        in_daa=0; prior_ten=0; segment=0;
+        return;
+      end
       frame=begin_transfer("segment"); frame.segment=segment;
       frame.restarted=segment!=0; count=0; octets=0; shift=0; return;
     end

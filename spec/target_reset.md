@@ -65,3 +65,7 @@ Runtime qualification remains NOT_RUN.
 ## Group addresses and multicast writes
 
 See [Implement I3C group addressing and multicast writes](group_addressing.md). Runtime qualification remains NOT_RUN.
+
+## Passive group and reset inventory
+
+See [Track I3C group addressing and target reset on the passive bus](passive_group_reset.md). Runtime qualification remains NOT_RUN.
