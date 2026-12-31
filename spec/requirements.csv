@@ -1,3 +1,8 @@
-id,kind,expression,status
-I3C_001,ASSERT,"sda_oe |-> !$isunknown(sda_out)",NOT_RUN
-I3C_002,COVER,"$rose(scl) || (scl && $changed(sda_in))",NOT_RUN
+id,kind,expression,status,label,disable_iff
+I3C_001,ASSERT,sda_oe |-> !$isunknown(sda_out),NOT_RUN,a_i3c_001,rst_n!==1'b1
+I3C_002,COVER,$rose(scl) || (scl && $changed(sda_in)),NOT_RUN,c_i3c_activity,rst_n!==1'b1
+C_I3C_FAULT_CONDITION,COVER,(sda_oe),NOT_RUN,c_i3c_fault_condition,rst_n!==1'b1
+A_I3C_CONTROLS,ASSERT,"(1) |-> (!$isunknown({scl,sda_oe}))",NOT_RUN,a_i3c_controls,rst_n!==1'b1 || !strict_pins
+C_I3C_CONTROLS_TRIGGER,COVER,(1),NOT_RUN,c_i3c_controls_trigger,rst_n!==1'b1 || !strict_pins
+A_I3C_DRIVE,ASSERT,(scl && sda_oe) |-> (sda_in===sda_out),NOT_RUN,a_i3c_drive,rst_n!==1'b1 || !strict_pins
+C_I3C_DRIVE_TRIGGER,COVER,(scl && sda_oe),NOT_RUN,c_i3c_drive_trigger,rst_n!==1'b1 || !strict_pins

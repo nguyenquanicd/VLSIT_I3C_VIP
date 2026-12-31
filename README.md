@@ -88,3 +88,7 @@ See [Hot-Join and discovery](spec/join_discovery.md) for event arbitration, boun
 ## Dynamic address changes
 
 See [address remapping](spec/remap.md) for SETNEWDA permutations, temporary slots and identity confirmation after each move.
+
+## Base pin checks
+
+See the [property inventory](spec/pin_checks.md) for strict_pins configuration, signal assumptions and runtime status.
