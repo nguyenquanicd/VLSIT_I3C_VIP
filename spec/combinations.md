@@ -92,3 +92,7 @@ See [Track I3C group addressing and target reset on the passive bus](passive_gro
 ## Secondary controller topology
 
 See [Exchange I3C target and group topology with secondary controllers](secondary_topology.md). Runtime qualification remains NOT_RUN.
+
+## Controller role negotiation
+
+See [Model I3C controller role requests and GETACCCR offers](controller_role.md). Runtime qualification remains NOT_RUN.

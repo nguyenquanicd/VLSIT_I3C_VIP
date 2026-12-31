@@ -45,6 +45,18 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  function bit get_controller_role_reply(output logic [7:0] reply,
+                                          output bit committed);
+    reply='x; committed=0;
+    if(hdr || aborted_by_reset || malformed || observed_ccc!==8'h91 ||
+       !read_en || header_ack!==1 || words.size()!=1 || ninth.size()!=1 ||
+       $isunknown(header) || ninth[0]!==0 ||
+       words[0][7:0]!=={header[7:1],~^header[7:1]}) return 0;
+    reply=words[0][7:0];
+    committed=!repeated_end;
+    return 1;
+  endfunction
+
   function bit get_status_word(output logic [15:0] word);
     word='x;
     if(hdr || aborted_by_reset || malformed || observed_ccc!==8'h90 ||

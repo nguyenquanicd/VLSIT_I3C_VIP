@@ -402,15 +402,17 @@ endtask
 
 task automatic event_frame(input bit [127:0] allowed,with_data,
     input bit allow_join,input int unsigned max_bytes,
-    output logic [7:0] header,output logic [7:0] payload[$],output int unsigned status);
-  scl=1; sda_oe=0; wait(sda_in===0); tick(); scl=0;
+    output logic [7:0] header,output logic [7:0] payload[$],output int unsigned status,
+    input bit [127:0] allowed_role='0);
+  scl=1; sda_oe=0; wait(sda_in===0);
+  sda_out=0; sda_oe=1; tick(); scl=0; sda_oe=0;
   for(int j=7;j>=0;j--) begin tick(); scl=1; tick(); header[j]=sda_in; scl=0; end
-  event_tail(allowed,with_data,allow_join,max_bytes,header,payload,status);
+  event_tail(allowed,with_data,allow_join,max_bytes,header,payload,status,allowed_role);
 endtask
 
 task automatic event_tail(input bit [127:0] allowed,with_data,
     input bit allow_join,input int unsigned max_bytes,input logic [7:0] header,
-    output logic [7:0] payload[$],output int unsigned status);
+    output logic [7:0] payload[$],output int unsigned status,input bit [127:0] allowed_role='0);
   logic [7:0] value;
   bit accept,read_data;
   payload.delete(); status=0;
@@ -419,7 +421,7 @@ task automatic event_tail(input bit [127:0] allowed,with_data,
   else if(header[0] && legal_da(header[7:1])) begin
     read_data=with_data[header[7:1]];
     accept=allowed[header[7:1]] && (!read_data || max_bytes!=0);
-  end
+  end else if(!header[0] && legal_da(header[7:1])) accept=allowed_role[header[7:1]];
   if(!accept && !status) status=2;
   sda_oe=accept; sda_out=0; tick(); scl=1; tick(); scl=0; sda_oe=0;
   if(accept && read_data) repeat(max_bytes) begin
@@ -537,19 +539,74 @@ endtask
 
 task automatic receive_event(input bit [127:0] allowed,with_data,input bit allow_join,
     input int unsigned max_bytes,budget,output logic [7:0] header,
-    output logic [7:0] payload[$],output int unsigned status);
+    output logic [7:0] payload[$],output int unsigned status,input bit [127:0] allowed_role='0);
   bit done;
   status=1; header='x; payload.delete();
   if(!budget) return;
   fork begin
     fork
-      begin event_frame(allowed,with_data,allow_join,max_bytes,header,payload,status); done=1; end
+      begin
+        event_frame(allowed,with_data,allow_join,max_bytes,header,payload,status,allowed_role);
+        done=1;
+      end
       repeat(budget) sample_edge();
       wait(rst_n!==1);
     join_any
     disable fork;
   end join
   if(!done) begin idle(); status=rst_n===1?3:6; end
+endtask
+
+// A valid STOP commits the protocol offer. A repeated broadcast header cancels it.
+task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_offer,
+    input int unsigned budget,output logic [7:0] response,output int unsigned status);
+  bit done;
+  status=1; response='x;
+  if(!legal_da(candidate) || group_members.exists(candidate) || !budget) return;
+  if(rst_n!==1) begin status=6; return; end
+  if(scl!==1 || sda_in!==1) begin status=3; return; end
+  fork begin
+    fork
+      begin
+        const octet_t opcode=8'h91;
+        logic [7:0] header,ignored[$];
+        logic ack,tbit;
+        bit won;
+        int unsigned loss,event_status;
+        resolve_header(8'hfc,header,won,loss);
+        if(!won) begin
+          event_tail('0,'0,0,0,header,ignored,event_status);
+          status=event_status==5?5:7;
+        end else begin
+          tick(); scl=1; tick(); ack=sda_in; scl=0;
+          if(ack===0) begin
+            for(int j=7;j>=0;j--) sdr(opcode[j],1);
+            sdr(~^opcode,1);
+            header_level({candidate,1'b1},ack);
+            if(ack===0) begin
+              for(int j=7;j>=0;j--) begin
+                tick(); scl=1; tick(); response[j]=sda_in; scl=0;
+              end
+              tick(); scl=1; tick(); tbit=sda_in;
+              if(tbit!==0) begin sda_out=0; sda_oe=1; tick(); end
+              scl=0;
+              status=(response==={candidate,~^candidate} && tbit===0)?0:5;
+            end else status=ack===1?2:5;
+            if(status || !commit_offer) begin
+              header_level(8'hfc,ack);
+              if(!status) status=9;
+            end
+          end else status=ack===1?2:5;
+          stop_bus();
+        end
+        done=1;
+      end
+      repeat(budget) sample_edge();
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done || rst_n!==1) begin idle(); response='x; status=rst_n===1?3:6; end
 endtask
 
 task automatic accept_event(input bit accept,input int unsigned max_bytes,
@@ -1350,7 +1407,7 @@ task automatic set_events(input bit enable_events,input bit [6:0] targets[$],
   bit seen[bit [6:0]];
   completed=0; status=1; observed_header='x;
   if(!budget || (targets.size()?masks.size()!=targets.size():masks.size()!=1)) return;
-  foreach(masks[i]) if(!masks[i] || (masks[i]&8'hf6)) return;
+  foreach(masks[i]) if(!masks[i] || (masks[i]&8'hf4)) return;
   foreach(targets[i]) begin
     if(!legal_da(targets[i]) || seen.exists(targets[i])) return;
     seen[targets[i]]=1;

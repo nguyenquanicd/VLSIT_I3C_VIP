@@ -205,7 +205,7 @@ endfunction
     max_ibi_length=reset_mibi;
   endfunction
   typedef struct {
-    bit hot;
+    bit hot,role_request;
     byte unsigned payload[$];
     int unsigned retries,attempts;
   } event_request_t;
@@ -230,6 +230,14 @@ endfunction
   endfunction
   bit reset_ibi_enabled=1,reset_join_enabled=1;
   bit ibi_enabled=1,join_enabled=1;
+  bit reset_role_request_enabled,role_request_enabled;
+  bit role_ready;
+  longint unsigned role_offers_committed;
+  logic [7:0] last_role_response;
+
+  function automatic bit controller_capable();
+    return bcr[7:6]==2'b01;
+  endfunction
   function automatic bit directed_event_ccc(input byte unsigned code);
     return code inside {8'h80,8'h81};
   endfunction
@@ -445,13 +453,14 @@ endfunction
            !(direct_pending && group_capacity && ccc==8'h9c && h[0]) &&
            !(direct_pending && group_capacity && ccc==8'h95 && (!h[0] || !group_getcaps_format1)) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
+           !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready)) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
            !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b)) &&
            !(target_reset_enable && direct_pending && ccc==8'h9a && !rstact_target_ack(h[0]))))) begin
         @(negedge scl);
         // A different target may be first in a directed identity read.
         // Keep the CCC until the next repeated START or a terminating STOP.
-        if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
+        if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,8'h91}) || directed_event_ccc(ccc) ||
                               (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc) ||
                               (target_reset_enable && ccc==8'h9a) || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
@@ -508,6 +517,8 @@ endfunction
               r=new();
               r.data.push_back(32'(enable_hdr));
               r.data.push_back(32'({2'b00,advertised,4'h2}));
+            end else if(q.meta==8'h91) begin
+              r=new(); r.data.push_back({dynamic_addr,~^dynamic_addr});
             end else if(q.meta inside {8'h8d,8'h8e,8'h8f}) begin
               r=new();
               case(q.meta)
@@ -662,8 +673,14 @@ endfunction
         if(!q.code) begin
           event_mask=q.data[mask_index][7:0];
           if(event_mask[0]) ibi_enabled=enable_events;
+          if(event_mask[1] && controller_capable()) role_request_enabled=enable_events;
           if(event_mask[3]) join_enabled=enable_events;
         end
+      end
+      if(h[0] && q.meta==8'h91 && q.count==1 && !q.code) begin
+        last_role_response=q.data[0][7:0];
+        q.side.push_back(32'(!restart));
+        if(!restart) role_offers_committed++;
       end
       notify_request(q);
       if(enter_hdr) begin
@@ -701,8 +718,22 @@ endfunction
                                      input int unsigned retries=0);
     event_request_t e;
     if((hot && payload.size()) || hot==assigned) return 0;
-    e.hot=hot; e.payload=payload; e.retries=retries; e.attempts=0;
+    e.hot=hot; e.role_request=0; e.payload=payload; e.retries=retries; e.attempts=0;
     event_queue.push_back(e); return 1;
+  endfunction
+
+  function automatic bit queue_role_request(input int unsigned retries=0);
+    event_request_t e;
+    if(!assigned || !controller_capable() || !legal_da(dynamic_addr)) return 0;
+    e.hot=0; e.role_request=1; e.retries=retries; e.attempts=0;
+    event_queue.push_back(e); return 1;
+  endfunction
+
+  function automatic bit event_is_enabled(input event_request_t e);
+    if(e.hot) return join_enabled;
+    if(!legal_da(dynamic_addr)) return 0;
+    if(e.role_request) return controller_capable() && role_request_enabled;
+    return ibi_enabled;
   endfunction
 
   task automatic await_event();
@@ -713,8 +744,7 @@ endfunction
       while(event_queue.size() && event_queue[0].hot==assigned)
         void'(event_queue.pop_front());
       if(!event_queue.size() || event_busy || scl!==1 || sda!==1 ||
-         event_queue[0].hot==assigned || (event_queue[0].hot ? !join_enabled :
-           (!ibi_enabled || !legal_da(dynamic_addr)))) begin
+         !event_is_enabled(event_queue[0])) begin
         stable=0; continue;
       end
       stable++;
@@ -728,9 +758,9 @@ endfunction
     bit [7:0] h;
     bit lost,ack;
     e=event_queue[0]; e.attempts++;
-    h=e.hot?8'h04:{dynamic_addr,1'b1};
+    h=e.hot?8'h04:{dynamic_addr,!e.role_request};
     notice=new(); notice.address=h[7:1]; notice.meta={24'h800000,h};
-    notice.id=e.attempts; notice.write=e.hot;
+    notice.id=e.attempts; notice.write=e.hot || e.role_request;
     // Sample all contenders on the same reference edge before asserting SDA.
     #1ps;
     sda_out=0; sda_oe=1;
@@ -743,6 +773,7 @@ endfunction
     end else begin
       @(negedge scl); sda_oe=0; @(posedge scl); ack=sda===0;
       if(!ack) begin event_nacks++; notice.code=2; end
+      else if(e.role_request) accepted_events++;
       else begin
         int unsigned payload_count;
         accepted_events++;
@@ -793,8 +824,8 @@ endfunction
           abandoned=event_queue.pop_front();
           event_timeouts++;
           q=new(); q.address=abandoned.hot?7'h02:dynamic_addr;
-          q.meta={24'h800000,q.address[6:0],!abandoned.hot};
-          q.code=5; q.id=abandoned.attempts+1; q.write=abandoned.hot;
+          q.meta={24'h800000,q.address[6:0],!(abandoned.hot || abandoned.role_request)};
+          q.code=5; q.id=abandoned.attempts+1; q.write=abandoned.hot || abandoned.role_request;
           notify_request(q);
         end
       end
@@ -811,13 +842,14 @@ endfunction
     reset_action_valid=0;
     reset_escalation=action==8'h01 && whole_target_reset_supported;
     if(action!=0) begin
-      reset_epoch++; advertised_topology.clear();
+      reset_epoch++; advertised_topology.clear(); last_role_response='x;
       daa=0; ccc=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
       status_protocol_error=0;
       event_queue.delete();
       register_pointer=0;
       reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
+      role_request_enabled=reset_role_request_enabled;
       staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
       if(action==8'h02 || !peripheral_reset_keeps_address) begin
         assigned=0; dynamic_addr=0; group_addresses='0;
@@ -847,6 +879,7 @@ endfunction
     running=1;
     reset_length_limits();
     ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
+    role_request_enabled=reset_role_request_enabled;
     idle();
     forever begin
       int unsigned seen_reset;
@@ -865,10 +898,12 @@ endfunction
       end
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
       target_reset_patterns=0; last_target_reset=0;
+      role_offers_committed=0; last_role_response='x;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
+      role_request_enabled=reset_role_request_enabled;
       register_pointer=0;
       arbitration_losses=0; event_nacks=0; accepted_events=0; event_timeouts=0;
       reset_epoch++;
