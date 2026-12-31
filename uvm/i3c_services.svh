@@ -1120,3 +1120,52 @@ class i3c_sdr_train_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_sdr_train_cmd) i3c_sdr_train_seq;
+
+class i3c_set_events_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_set_events_cmd)
+  bit p_enable_events; // input
+  bit [6:0] p_targets[$]; // input
+  byte unsigned p_masks[$]; // input
+  int unsigned p_budget; // input
+  int unsigned p_completed; // output
+  int unsigned p_status; // output
+  logic [7:0] p_observed_header; // output
+  function new(string name="i3c_set_events_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_set_events_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_enable_events=src.p_enable_events;
+    p_targets=src.p_targets;
+    p_masks=src.p_masks;
+    p_budget=src.p_budget;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+    p_observed_header=src.p_observed_header;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_set_events_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_enable_events!==other.p_enable_events) return 0;
+    if(p_targets!==other.p_targets) return 0;
+    if(p_masks!==other.p_masks) return 0;
+    if(p_budget!==other.p_budget) return 0;
+    if(p_completed!==other.p_completed) return 0;
+    if(p_status!==other.p_status) return 0;
+    if(p_observed_header!==other.p_observed_header) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.set_events(p_enable_events,
+      p_targets,
+      p_masks,
+      p_budget,
+      p_completed,
+      p_status,
+      p_observed_header);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_set_events_cmd) i3c_set_events_seq;

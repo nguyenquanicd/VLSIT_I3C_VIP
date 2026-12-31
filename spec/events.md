@@ -46,3 +46,7 @@ See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
 ## Incremental discovery
 
 See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded assignment and partial reservations.
+
+## Target event control
+
+See [Control queued I3C interrupt and Hot Join events with ENEC and DISEC](event_control.md). Runtime qualification remains NOT_RUN.

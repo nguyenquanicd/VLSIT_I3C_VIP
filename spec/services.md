@@ -73,3 +73,7 @@ See [Collect I3C identities through multi-target directed CCC reads](identity_gr
 ## Mixed SDR message lists
 
 See [Schedule pointer and direct I3C SDR messages with one deadline](sdr_train.md). Runtime qualification remains NOT_RUN.
+
+## Target event control
+
+See [Control queued I3C interrupt and Hot Join events with ENEC and DISEC](event_control.md). Runtime qualification remains NOT_RUN.

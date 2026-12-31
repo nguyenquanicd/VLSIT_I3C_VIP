@@ -963,3 +963,55 @@ task automatic sdr_train(input bit [6:0] targets[$],input bit reads[$],
   end
   status=0;
 endtask
+
+
+// ENEC and DISEC, with one mask for a broadcast or one per direct target.
+task automatic set_events(input bit enable_events,input bit [6:0] targets[$],
+    input byte unsigned masks[$],input int unsigned budget,
+    output int unsigned completed,status,output logic [7:0] observed_header);
+  bit done;
+  bit seen[bit [6:0]];
+  completed=0; status=1; observed_header='x;
+  if(!budget || (targets.size()?masks.size()!=targets.size():masks.size()!=1)) return;
+  foreach(masks[i]) if(!masks[i] || (masks[i]&8'hf6)) return;
+  foreach(targets[i]) begin
+    if(!legal_da(targets[i]) || seen.exists(targets[i])) return;
+    seen[targets[i]]=1;
+  end
+  fork begin
+    fork
+      begin
+        bit won,ack;
+        bit [7:0] cmd;
+        int unsigned loss,rc;
+        logic [7:0] ignored[$];
+        resolve_header(8'hfc,observed_header,won,loss);
+        if(!won) begin
+          event_tail('0,'0,0,0,observed_header,ignored,rc);
+          status=rc==5?5:7;
+        end else begin
+          tick(); scl=1; tick(); ack=sda_in===0; scl=0;
+          status=ack?0:2;
+          if(ack) begin
+            cmd={targets.size()!=0,6'b0,!enable_events};
+            for(int j=7;j>=0;j--) sdr(cmd[j],1);
+            sdr(~^cmd,1);
+            foreach(masks[i]) begin
+              if(targets.size()) start_header({targets[i],1'b0},ack);
+              if(!ack) begin status=2; break; end
+              for(int j=7;j>=0;j--) sdr(masks[i][j],1);
+              sdr(~^masks[i],1);
+              completed++;
+            end
+          end
+          stop_bus();
+        end
+        done=1;
+      end
+      repeat(budget) sample_edge();
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done) begin idle(); status=rst_n===1?3:6; end
+endtask

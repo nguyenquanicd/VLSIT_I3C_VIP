@@ -61,14 +61,21 @@ endfunction
   bit [7:0] bcr,dcr,ccc;
   bit [6:0] dynamic_addr;
   bit assigned,daa,direct_pending;
+  bit reset_ibi_enabled=1,reset_join_enabled=1;
+  bit ibi_enabled=1,join_enabled=1;
+  function automatic bit directed_event_ccc(input byte unsigned code);
+    return code inside {8'h80,8'h81};
+  endfunction
   task automatic read_byte(output logic [7:0] v);
     for(int j=7;j>=0;j--) begin @(posedge scl); v[j]=sda; end
   endtask
   task automatic request_ibi(output bit accepted);
     bit [7:0] h;
     h={dynamic_addr,1'b1}; accepted=0;
-    if(!assigned) return;
-    wait(sda && scl); sda_out=0; sda_oe=1;
+    if(!assigned || !ibi_enabled) return;
+    wait(sda && scl);
+    if(!assigned || !ibi_enabled) return;
+    sda_out=0; sda_oe=1;
     for(int j=7;j>=0;j--) begin
       @(negedge scl); sda_oe=!h[j]; @(posedge scl);
       if(h[j] && !sda) begin sda_oe=0; return; end
@@ -261,11 +268,13 @@ endfunction
       if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
-          (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87)))) begin
+          (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
+           !(direct_pending && directed_event_ccc(ccc) && h[0])))) begin
         @(negedge scl);
         // A different target may be first in a directed identity read.
         // Keep the CCC until the next repeated START or a terminating STOP.
-        if(direct_pending && ccc inside {8'h8d,8'h8e,8'h8f} && !$isunknown(h)) begin
+        if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc)) &&
+           !$isunknown(h)) begin
           forever begin
             @(sda);
             if(scl===1) begin restart=sda===0; break; end
@@ -294,7 +303,7 @@ endfunction
                    h[7:1]!=7'h7e && !direct_pending;
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
-        direct_pending=ccc inside {8'h8d,8'h8e,8'h8f};
+        direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc);
       end
       fork
         begin
@@ -368,6 +377,21 @@ endfunction
       disable fork;
       sda_oe=0;
       if(private_regs) finish_private(q);
+      if(q.write && !enter_hdr && ((h==8'hfc && q.data.size() && q.data[0] inside {8'h00,8'h01}) ||
+              (h!=8'hfc && directed_event_ccc(q.meta[7:0])))) begin
+        int mask_index;
+        byte unsigned event_mask;
+        bit enable_events;
+        mask_index=(h==8'hfc) ? 1 : 0;
+        if(h==8'hfc) q.meta=q.data[0];
+        enable_events=!q.meta[0];
+        if(q.data.size()!=mask_index+1) q.code=2;
+        if(!q.code) begin
+          event_mask=q.data[mask_index][7:0];
+          if(event_mask[0]) ibi_enabled=enable_events;
+          if(event_mask[3]) join_enabled=enable_events;
+        end
+      end
       notify_request(q);
       if(enter_hdr) begin
         fork
@@ -422,7 +446,8 @@ endfunction
       while(event_queue.size() && event_queue[0].hot==assigned)
         void'(event_queue.pop_front());
       if(!event_queue.size() || event_busy || scl!==1 || sda!==1 ||
-         event_queue[0].hot==assigned || (!event_queue[0].hot && !legal_da(dynamic_addr))) begin
+         event_queue[0].hot==assigned || (event_queue[0].hot ? !join_enabled :
+           (!ibi_enabled || !legal_da(dynamic_addr)))) begin
         stable=0; continue;
       end
       stable++;
@@ -508,6 +533,7 @@ endfunction
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
     running=1;
+    ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
     idle();
     forever begin
       wait(rst_n===1);
@@ -518,6 +544,7 @@ endfunction
       disable fork;
       idle();
       daa=0; assigned=0; dynamic_addr=0; event_queue.delete();
+      ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       register_pointer=0;
       arbitration_losses=0; event_nacks=0; accepted_events=0; event_timeouts=0;
       reset_epoch++;
@@ -526,8 +553,10 @@ endfunction
   endtask
 task automatic hot_join(output bit accepted);
   bit [7:0] h;
-  accepted=0; if(assigned) return;
-  h=8'h04; wait(scl && sda); sda_out=0; sda_oe=1;
+  accepted=0; if(assigned || !join_enabled) return;
+  h=8'h04; wait(scl && sda);
+  if(assigned || !join_enabled) return;
+  sda_out=0; sda_oe=1;
   for(int j=7;j>=0;j--) begin
     @(negedge scl); sda_oe=!h[j]; @(posedge scl);
     if(h[j] && !sda) begin sda_oe=0; return; end

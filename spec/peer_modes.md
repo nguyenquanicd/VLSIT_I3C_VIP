@@ -35,3 +35,7 @@ See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded a
 ## Shared register target
 
 See [private SDR and mapped HDR-DDR registers](shared_registers.md) for cross-mode transfers, byte order and write protection.
+
+## Target event control
+
+See [Control queued I3C interrupt and Hot Join events with ENEC and DISEC](event_control.md). Runtime qualification remains NOT_RUN.

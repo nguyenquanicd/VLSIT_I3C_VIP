@@ -46,3 +46,7 @@ The controller invalidates cached HDR capabilities and ENDXFER settings when ass
 ## Dynamic address changes
 
 See [address remapping](remap.md) for SETNEWDA permutations, temporary slots and identity confirmation after each move.
+
+## Target event control
+
+See [Control queued I3C interrupt and Hot Join events with ENEC and DISEC](event_control.md). Runtime qualification remains NOT_RUN.
