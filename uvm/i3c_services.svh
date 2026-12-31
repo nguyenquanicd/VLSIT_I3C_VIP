@@ -1011,6 +1011,7 @@ class i3c_sdr_train_cmd extends i3c_service_item;
   int unsigned p_max_bytes; // input
   int unsigned p_attempts; // input
   int unsigned p_budget; // input
+  bit p_continue_on_target_nack;
   logic [7:0] p_incoming[$]; // output
   logic [7:0] p_event_headers[$]; // output
   logic [7:0] p_event_bytes[$]; // output
@@ -1044,6 +1045,7 @@ class i3c_sdr_train_cmd extends i3c_service_item;
     p_max_bytes=src.p_max_bytes;
     p_attempts=src.p_attempts;
     p_budget=src.p_budget;
+    p_continue_on_target_nack=src.p_continue_on_target_nack;
     p_incoming=src.p_incoming;
     p_event_headers=src.p_event_headers;
     p_event_bytes=src.p_event_bytes;
@@ -1073,7 +1075,7 @@ class i3c_sdr_train_cmd extends i3c_service_item;
     if(p_allow_join!==other.p_allow_join) return 0;
     if(p_max_bytes!==other.p_max_bytes) return 0;
     if(p_attempts!==other.p_attempts) return 0;
-    if(p_budget!==other.p_budget) return 0;
+    if(p_budget!==other.p_budget || p_continue_on_target_nack!==other.p_continue_on_target_nack) return 0;
     if(p_incoming!==other.p_incoming) return 0;
     if(p_event_headers!==other.p_event_headers) return 0;
     if(p_event_bytes!==other.p_event_bytes) return 0;
@@ -1115,7 +1117,7 @@ class i3c_sdr_train_cmd extends i3c_service_item;
       p_codes,
       p_elapsed_ticks,
       p_completed,
-      p_status);
+      p_status,p_continue_on_target_nack);
     status=p_status;
   endtask
 endclass

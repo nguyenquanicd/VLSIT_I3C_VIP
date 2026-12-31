@@ -109,3 +109,7 @@ See [Schedule pointer and direct I3C SDR messages with one deadline](spec/sdr_tr
 ## Target event control
 
 See [Control queued I3C interrupt and Hot Join events with ENEC and DISEC](spec/event_control.md). Runtime qualification remains NOT_RUN.
+
+## SDR target NACK continuation
+
+See [Continue I3C SDR lists after a private address NACK](spec/sdr_nack.md). Runtime qualification remains NOT_RUN.

@@ -28,3 +28,7 @@ Event headers, codes, lengths and loss positions remain in wire order. Each even
 
 
 Runtime qualification remains NOT_RUN.
+
+## SDR target NACK continuation
+
+See [Continue I3C SDR lists after a private address NACK](sdr_nack.md). Runtime qualification remains NOT_RUN.

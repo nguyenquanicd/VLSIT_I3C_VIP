@@ -563,7 +563,7 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
     input int unsigned max_bytes,attempts,budget,
     output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
     output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
-    output int unsigned transferred,status,elapsed);
+    output int unsigned transferred,status,elapsed,input bit classify_target_nack=0);
   bit done;
   elapsed=0; pointer_sent=0;
   incoming.delete(); event_headers.delete(); event_bytes.delete();
@@ -583,7 +583,8 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
       begin
         repeat(attempts) begin
           logic [7:0] header,bytes_q[$];
-          bit won,ack;
+          logic ack_level;
+          bit won;
           int unsigned loss,code;
           resolve_header(8'hfc,header,won,loss);
           if(!won) begin
@@ -594,10 +595,12 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
             if(code==5) begin status=5; break; end
             continue;
           end
-          tick(); scl=1; tick(); ack=sda_in===0; scl=0;
-          if(!ack) begin stop_bus(); status=2; break; end
-          start_header({dest,rd && !use_pointer},ack);
-          if(!ack) begin stop_bus(); status=2; break; end
+          tick(); scl=1; tick(); ack_level=sda_in; scl=0;
+          if(ack_level!==0) begin stop_bus(); status=2; break; end
+          header_level({dest,rd && !use_pointer},ack_level);
+          if(ack_level!==0) begin
+            stop_bus(); status=(classify_target_nack && ack_level===1)?8:2; break;
+          end
           if(use_pointer) begin
             for(int j=0;j<pointer_bytes;j++) begin
               bit [7:0] octet;
@@ -605,9 +608,13 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
               for(int k=7;k>=0;k--) sdr(octet[k],1);
               sdr(~^octet,1); pointer_sent++;
             end
-            if(rd) start_header({dest,1'b1},ack);
+            if(rd) begin
+              header_level({dest,1'b1},ack_level);
+              if(ack_level!==0) begin
+                stop_bus(); status=(classify_target_nack && ack_level===1)?8:2; break;
+              end
+            end
           end
-          if(!ack) begin stop_bus(); status=2; break; end
           status=0;
           if(rd) begin
             repeat(read_count) begin
@@ -911,7 +918,8 @@ task automatic sdr_train(input bit [6:0] targets[$],input bit reads[$],
     output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
     output int unsigned event_lengths[$],event_codes[$],loss_bits[$],event_owners[$],
     output int unsigned counts[$],pointers[$],codes[$],elapsed_ticks[$],
-    output int unsigned completed,status);
+    output int unsigned completed,status,input bit continue_on_target_nack=0);
+  bit saw_nack;
   longint unsigned write_bytes,read_bytes;
   int unsigned remaining,pos;
   incoming.delete(); event_headers.delete(); event_bytes.delete();
@@ -946,7 +954,8 @@ task automatic sdr_train(input bit [6:0] targets[$],input bit reads[$],
     sdr_window(pointer_bytes[i]!=0,offsets[i],pointer_bytes[i],lsb_first[i],
                pointer_count,targets[i],reads[i],tx_q,reads[i]?lengths[i]:0,
                allowed,with_data,allow_join,max_bytes,attempts,remaining,
-               rx_q,headers,payload,sizes,event_status,losses,transferred,rc,elapsed);
+               rx_q,headers,payload,sizes,event_status,losses,transferred,rc,elapsed,
+               continue_on_target_nack);
     foreach(rx_q[j]) incoming.push_back(rx_q[j]);
     foreach(headers[j]) begin
       event_headers.push_back(headers[j]); event_owners.push_back(i);
@@ -955,13 +964,14 @@ task automatic sdr_train(input bit [6:0] targets[$],input bit reads[$],
     end
     foreach(payload[j]) event_bytes.push_back(payload[j]);
     counts.push_back(transferred); pointers.push_back(pointer_count);
-    codes.push_back(rc); elapsed_ticks.push_back(elapsed);
-    if(rc) begin status=rc; return; end
-    completed++;
+    codes.push_back(rc==8?2:rc); elapsed_ticks.push_back(elapsed);
+    if(rc && rc!=8) begin status=rc; return; end
+    if(rc==8) saw_nack=1;
+    else completed++;
     if(!reads[i]) pos+=lengths[i];
     remaining-=elapsed;
   end
-  status=0;
+  status=saw_nack?2:0;
 endtask
 
 

@@ -30,3 +30,7 @@ Size the UVM driver watchdog for the entire operation. Runtime qualification rem
 ## Mixed SDR message lists
 
 See [Schedule pointer and direct I3C SDR messages with one deadline](sdr_train.md). Runtime qualification remains NOT_RUN.
+
+## SDR target NACK continuation
+
+See [Continue I3C SDR lists after a private address NACK](sdr_nack.md). Runtime qualification remains NOT_RUN.
