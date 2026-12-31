@@ -55,3 +55,7 @@ See [Track dynamic addresses and identity confirmation from passive I3C traffic]
 ## GETSTATUS Format 1
 
 See [Implement direct I3C GETSTATUS Format 1 on controller and target](get_status.md). Runtime qualification remains NOT_RUN.
+
+## I3C transfer length CCCs
+
+See [Implement I3C read write and IBI length controls](length_cccs.md). Runtime qualification remains NOT_RUN.

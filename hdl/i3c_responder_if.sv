@@ -63,6 +63,49 @@ endfunction
   bit [7:0] status_vendor;
   bit [1:0] status_activity;
   bit [3:0] status_pending_irq=1;
+  bit length_limits_enable;
+  bit [15:0] reset_mwl='1,reset_mrl='1,mwl_min=1,mrl_min=1,mwl_max='1,mrl_max='1;
+  bit [7:0] reset_mibi=0;
+  bit [15:0] max_write_length='1,max_read_length='1;
+  bit [7:0] max_ibi_length=0;
+
+  function automatic bit direct_length_ccc(input bit [7:0] code);
+    return length_limits_enable && code inside {[8'h89:8'h8c]};
+  endfunction
+
+  function automatic void apply_length_limit(input packet q,input bit broadcast);
+    int first,count;
+    bit read_limit,include_ibi;
+    logic [15:0] candidate;
+    if(q.code) return;
+    first=broadcast?1:0;
+    count=q.data.size()-first;
+    read_limit=q.meta inside {8'h0a,8'h8a};
+    include_ibi=read_limit && count==3;
+    if((count!=2 && !include_ibi) || (include_ibi && !broadcast && !bcr[2])) begin
+      q.code=2; return;
+    end
+    candidate={q.data[first][7:0],q.data[first+1][7:0]};
+    if($isunknown(candidate) || (include_ibi && $isunknown(q.data[first+2][7:0]))) begin
+      q.code=2; return;
+    end
+    if(read_limit) begin
+      if(candidate || !include_ibi) begin
+        if(candidate<mrl_min || candidate>mrl_max) begin q.code=2; return; end
+        max_read_length=candidate;
+      end
+      if(include_ibi && bcr[2]) max_ibi_length=q.data[first+2][7:0];
+    end else begin
+      if(candidate<mwl_min || candidate>mwl_max) begin q.code=2; return; end
+      max_write_length=candidate;
+    end
+  endfunction
+
+  function automatic void reset_length_limits();
+    max_write_length=reset_mwl;
+    max_read_length=reset_mrl;
+    max_ibi_length=reset_mibi;
+  endfunction
   typedef struct {
     bit hot;
     byte unsigned payload[$];
@@ -270,7 +313,7 @@ endfunction
     do @(negedge sda); while(scl!==1);
     forever begin
       logic [7:0] h,v;
-      bit restart,enter_hdr,read_turnaround,private_regs;
+      bit restart,enter_hdr,read_turnaround,private_regs,private_sdr;
       enter_hdr=0;
       q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
@@ -280,12 +323,13 @@ endfunction
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
-           !(direct_pending && getstatus_enable && getstatus_format1 && !h[0])))) begin
+           !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
+           !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b))))) begin
         @(negedge scl);
         // A different target may be first in a directed identity read.
         // Keep the CCC until the next repeated START or a terminating STOP.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
-                              (getstatus_enable && getstatus_format1)) &&
+                              (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc)) &&
            !$isunknown(h)) begin
           forever begin
             @(sda);
@@ -311,16 +355,17 @@ endfunction
         end else q.code=2;
         q.data.push_back(v); notify_request(q); return;
       end
-      private_regs=register_mode && assigned && h[7:1]==dynamic_addr &&
-                   h[7:1]!=7'h7e && !direct_pending;
+      private_sdr=assigned && h[7:1]==dynamic_addr && h[7:1]!=7'h7e && !direct_pending;
+      private_regs=register_mode && private_sdr;
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
-                       (getstatus_enable && getstatus_format1);
+                       (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc);
       end
       fork
         begin
           if(h[0]) begin
+            int unsigned tx_count;
             if(private_regs) begin
               r=new();
               for(int i=0;i<read_bytes;i++)
@@ -332,6 +377,12 @@ endfunction
                 8'h8e: r.data.push_back(bcr);
                 8'h8f: r.data.push_back(dcr);
               endcase
+            end else if(length_limits_enable && q.meta inside {8'h8b,8'h8c}) begin
+              logic [15:0] limit;
+              limit=(q.meta==8'h8b) ? max_write_length : max_read_length;
+              r=new();
+              r.data.push_back(limit[15:8]); r.data.push_back(limit[7:0]);
+              if(q.meta==8'h8c && bcr[2]) r.data.push_back(max_ibi_length);
             end else if(getstatus_enable && getstatus_format1 && q.meta==8'h90) begin
               bit pending_ibi;
               foreach(event_queue[i]) if(!event_queue[i].hot) pending_ibi=1;
@@ -343,16 +394,19 @@ endfunction
             end else if(enable_hdr && q.meta==8'h92 && defining_byte=='hf7) begin
               r=new(); r.data.push_back(active_setting);
             end else if(!take_key({1'b0,q.meta[7:0],q.address[6:0]},r)) next_reply(r);
-            foreach(r.data[i]) begin
+            tx_count=r.data.size();
+            if(length_limits_enable && private_sdr && max_read_length<tx_count)
+              tx_count=max_read_length;
+            for(int i=0;i<tx_count;i++) begin
               sda_oe=1;
               for(int j=7;j>=0;j--) begin sda_out=r.data[i][j]; @(posedge scl); @(negedge scl); end
               read_turnaround=1;
-              sda_out=0; sda_oe=(i==r.data.size()-1);
+              sda_out=0; sda_oe=(i+1==tx_count);
               @(posedge scl); @(negedge scl);
               read_turnaround=0;
               q.data.push_back(r.data[i][7:0]); q.count++;
               if(sda!==1) begin
-                if(i+1<r.data.size()) q.code=4;
+                if(i+1<tx_count) q.code=4;
                 sda_oe=0; break;
               end
               sda_oe=0;
@@ -400,7 +454,17 @@ endfunction
       join_any
       disable fork;
       sda_oe=0;
+      if(length_limits_enable && private_sdr && q.write && q.data.size()>max_write_length) begin
+        q.code=2;
+        if(getstatus_enable) status_protocol_error=1;
+      end
       if(private_regs) finish_private(q);
+      if(length_limits_enable && q.write && !enter_hdr) begin
+        if(h==8'hfc && q.data.size() && q.data[0] inside {8'h09,8'h0a}) begin
+          q.meta=q.data[0];
+          apply_length_limit(q,1);
+        end else if(h!=8'hfc && q.meta inside {8'h89,8'h8a}) apply_length_limit(q,0);
+      end
       if(getstatus_enable && getstatus_format1 && !q.write && q.meta==8'h90 &&
          q.count==2 && !q.code) status_protocol_error=0;
       if(q.write && !enter_hdr && ((h==8'hfc && q.data.size() && q.data[0] inside {8'h00,8'h01}) ||
@@ -497,11 +561,15 @@ endfunction
       @(negedge scl); sda_oe=0; @(posedge scl); ack=sda===0;
       if(!ack) begin event_nacks++; notice.code=2; end
       else begin
+        int unsigned payload_count;
         accepted_events++;
+        payload_count=e.payload.size();
+        if(length_limits_enable && !e.hot && bcr[2] && max_ibi_length && max_ibi_length<payload_count)
+          payload_count=max_ibi_length;
         @(negedge scl);
-        foreach(e.payload[i]) begin
+        for(int i=0;i<payload_count;i++) begin
           bit last;
-          last=i+1==e.payload.size();
+          last=i+1==payload_count;
           for(int j=7;j>=0;j--) begin
             sda_oe=1; sda_out=e.payload[i][j]; @(posedge scl); @(negedge scl);
           end
@@ -552,7 +620,11 @@ endfunction
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
+    if(length_limits_enable && (!mwl_min || !mrl_min ||
+       !(reset_mwl inside {[mwl_min:mwl_max]}) || !(reset_mrl inside {[mrl_min:mrl_max]})))
+      $fatal(1,"Invalid I3C transfer length limits");
     running=1;
+    reset_length_limits();
     ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
     idle();
     forever begin
@@ -564,7 +636,7 @@ endfunction
       disable fork;
       idle();
       daa=0; assigned=0; dynamic_addr=0; event_queue.delete();
-      getstatus_format1=0; status_protocol_error=0;
+      getstatus_format1=0; status_protocol_error=0; reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       register_pointer=0;
       arbitration_losses=0; event_nacks=0; accepted_events=0; event_timeouts=0;

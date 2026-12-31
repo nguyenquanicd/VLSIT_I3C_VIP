@@ -172,14 +172,13 @@ task automatic ccc_identity(input bit [6:0] dest,
   status=$isunknown(identity)?4:0;
 endtask
 
-// Direct GETSTATUS Format 1 uses a two-octet, MSB-first response.
-task automatic get_status(input bit [6:0] dest,
-    output logic [15:0] status_word,output int unsigned status);
+// Read a directed CCC with a bounded number of target-terminated bytes.
+task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
+    input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status);
   logic ack_level,tbit;
-  logic [15:0] received;
-  bit [7:0] command=8'h90;
-  status_word='x; status=1;
-  if(!legal_da(dest)) return;
+  logic [7:0] received;
+  status=1; payload.delete();
+  if(!legal_da(dest) || !minimum || maximum<minimum) return;
   if(sda_in!==1 || scl!==1) begin status=3; return; end
   header_level(8'hfc,ack_level);
   if(ack_level===0) begin
@@ -191,19 +190,63 @@ task automatic get_status(input bit [6:0] dest,
     status=ack_level===1?2:5;
     stop_bus(); return;
   end
-  for(int i=1;i>=0;i--) begin
+  status=4;
+  for(int i=0;i<maximum;i++) begin
     for(int k=7;k>=0;k--) begin
-      tick(); scl=1; tick(); received[i*8+k]=sda_in; scl=0;
+      tick(); scl=1; tick(); received[k]=sda_in; scl=0;
     end
     tick(); scl=1; tick(); tbit=sda_in;
-    if(i==0 || tbit!==1) begin sda_out=0; sda_oe=1; tick(); end
+    if(i+1==maximum || tbit!==1 || $isunknown(received)) begin
+      sda_out=0; sda_oe=1; tick();
+    end
     scl=0;
-    if(tbit!==(i!=0)) begin status=4; stop_bus(); return; end
+    if($isunknown({received,tbit})) break;
+    payload.push_back(received);
+    if(tbit===0) begin
+      if(payload.size()>=minimum) status=0;
+      break;
+    end
   end
   stop_bus();
-  if($isunknown(received)) begin status=4; return; end
-  status_word=received;
-  status=0;
+  if(status) payload.delete();
+endtask
+
+task automatic get_status(input bit [6:0] dest,
+    output logic [15:0] status_word,output int unsigned status);
+  logic [7:0] bytes_q[$];
+  status_word='x;
+  ccc_read_bytes(8'h90,dest,2,2,bytes_q,status);
+  if(!status) status_word={bytes_q[0],bytes_q[1]};
+endtask
+
+task automatic length_limit(input bit query,read_limit,broadcast,
+    input bit [6:0] dest,input logic [15:0] length,input bit include_ibi,
+    input logic [7:0] ibi_length,output logic [15:0] reported_length,
+    output logic [7:0] reported_ibi,output bit has_ibi,output int unsigned status);
+  logic [7:0] response[$];
+  bit [7:0] payload[$],command;
+  bit ack;
+  reported_length='x; reported_ibi='x; has_ibi=0; status=1;
+  if((query && broadcast) || (!broadcast && !legal_da(dest))) return;
+  if(query) begin
+    command=read_limit?8'h8c:8'h8b;
+    ccc_read_bytes(command,dest,2,read_limit?3:2,response,status);
+    if(!status) begin
+      reported_length={response[0],response[1]};
+      has_ibi=response.size()==3;
+      if(has_ibi) reported_ibi=response[2];
+    end
+  end else begin
+    if($isunknown(length) || (!length && !(read_limit && include_ibi)) ||
+       (include_ibi && (!read_limit || $isunknown(ibi_length)))) return;
+    if(sda_in!==1 || scl!==1) begin status=3; return; end
+    command=read_limit?8'h8a:8'h89;
+    if(broadcast) command[7]=0;
+    payload='{length[15:8],length[7:0]};
+    if(include_ibi) payload.push_back(ibi_length);
+    ccc_write(command,dest,payload,ack);
+    status=ack?0:2;
+  end
 endtask
 
 task automatic set_dynamic(input bit from_static,input bit [6:0] dest,new_addr,

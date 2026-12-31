@@ -522,6 +522,45 @@ class i3c_get_status_cmd extends i3c_service_item;
 endclass
 typedef i3c_service_seq #(i3c_get_status_cmd) i3c_get_status_seq;
 
+class i3c_length_limit_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_length_limit_cmd)
+  bit p_query,p_read_limit,p_broadcast,p_include_ibi;
+  bit [6:0] p_dest;
+  logic [15:0] p_length,p_reported_length;
+  logic [7:0] p_ibi_length,p_reported_ibi;
+  bit p_has_ibi;
+  int unsigned p_status;
+  function new(string name="i3c_length_limit_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_length_limit_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_query=src.p_query; p_read_limit=src.p_read_limit; p_broadcast=src.p_broadcast;
+    p_include_ibi=src.p_include_ibi; p_dest=src.p_dest;
+    p_length=src.p_length; p_ibi_length=src.p_ibi_length;
+    p_reported_length=src.p_reported_length; p_reported_ibi=src.p_reported_ibi;
+    p_has_ibi=src.p_has_ibi; p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_length_limit_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if({p_query,p_read_limit,p_broadcast,p_include_ibi,p_dest,p_length,p_ibi_length,
+        p_reported_length,p_reported_ibi,p_has_ibi,p_status}!==
+       {other.p_query,other.p_read_limit,other.p_broadcast,other.p_include_ibi,other.p_dest,
+        other.p_length,other.p_ibi_length,other.p_reported_length,other.p_reported_ibi,
+        other.p_has_ibi,other.p_status}) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.length_limit(p_query,p_read_limit,p_broadcast,p_dest,p_length,p_include_ibi,p_ibi_length,
+                     p_reported_length,p_reported_ibi,p_has_ibi,p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_length_limit_cmd) i3c_length_limit_seq;
+
 class i3c_set_dynamic_cmd extends i3c_service_item;
   `uvm_object_utils(i3c_set_dynamic_cmd)
   bit p_from_static; // input

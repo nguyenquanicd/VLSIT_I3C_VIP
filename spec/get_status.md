@@ -29,3 +29,7 @@ See [MIPI I3C and I3C Basic FAQ](https://www.mipi.org/resources/i3c-frequently-a
 
 
 Runtime qualification remains NOT_RUN.
+
+## I3C transfer length CCCs
+
+See [Implement I3C read write and IBI length controls](length_cccs.md). Runtime qualification remains NOT_RUN.

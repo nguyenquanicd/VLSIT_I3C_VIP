@@ -46,3 +46,7 @@ See [controller API and sequence](pointer_controller.md) for pointer byte order,
 ## Mixed SDR message lists
 
 See [Schedule pointer and direct I3C SDR messages with one deadline](sdr_train.md). Runtime qualification remains NOT_RUN.
+
+## I3C transfer length CCCs
+
+See [Implement I3C read write and IBI length controls](length_cccs.md). Runtime qualification remains NOT_RUN.

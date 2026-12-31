@@ -27,6 +27,21 @@ class i3c_transfer extends uvm_sequence_item;
   bit identity_confirmed,address_conflict;
   logic [63:0] target_identity;
   logic [7:0] observed_ccc;
+  function bit get_length_word(output logic [15:0] length,
+      output logic [7:0] ibi_length,output bit has_ibi);
+    length='x; ibi_length='x; has_ibi=0;
+    if(hdr || aborted_by_reset || malformed || !read_en || header_ack!==1 ||
+       !(observed_ccc inside {8'h8b,8'h8c}) || $isunknown(observed_ccc) ||
+       !(words.size() inside {2,3}) || (words.size()==3 && observed_ccc!==8'h8c) ||
+       ninth.size()!=words.size()) return 0;
+    foreach(words[i])
+      if($isunknown(words[i][7:0]) || ninth[i]!==(i+1<words.size())) return 0;
+    length={words[0][7:0],words[1][7:0]};
+    has_ibi=words.size()==3;
+    if(has_ibi) ibi_length=words[2][7:0];
+    return 1;
+  endfunction
+
   function bit get_status_word(output logic [15:0] word);
     word='x;
     if(hdr || aborted_by_reset || malformed || observed_ccc!==8'h90 ||
@@ -244,7 +259,7 @@ class i3c_monitor extends uvm_monitor;
       return;
     end
     if(item.repeated_end && !item.malformed && item.read_en &&
-       cmd inside {8'h8d,8'h8e,8'h8f}) pending_ccc=cmd;
+       cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f}) pending_ccc=cmd;
     if(item.header_ack!==1 || !(addr inside {[8:119]})) return;
     if(bindings.exists(addr)) begin
       item.target_identity=bindings[addr].identity;

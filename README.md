@@ -124,3 +124,7 @@ See [Continue I3C SDR lists after a private address NACK](spec/sdr_nack.md). Run
 ## GETSTATUS Format 1
 
 See [Implement direct I3C GETSTATUS Format 1 on controller and target](spec/get_status.md). Runtime qualification remains NOT_RUN.
+
+## I3C transfer length CCCs
+
+See [Implement I3C read write and IBI length controls](spec/length_cccs.md). Runtime qualification remains NOT_RUN.
