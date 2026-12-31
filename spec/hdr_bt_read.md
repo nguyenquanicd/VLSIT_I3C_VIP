@@ -6,7 +6,7 @@ Prepare the target with post_hdr_bt_read using its dynamic address, the full 32-
 
 Set allow_delay and optionally max_delay_bytes to control delay tolerance. A zero delay budget disables delays in the Header. After the configured number of consecutive delay bytes, the controller terminates at the next Transition_Control opportunity. The same mechanism terminates when the byte limit has already been reached and the target offers another block. If the last accepted block extends past the requested limit, the controller clocks and checks the complete block, returns only the requested prefix, and reports BT_READ_LIMIT. BT_TERMINATED indicates a CRC-verified early termination at a block boundary. The [MIPI clarification on dual-lane termination](https://www.mipi.org/hubfs/I3C-Resources/MIPI-I3C-v1-2-FAQs-public-edition.pdf#page=93) explains why the termination slot uses the sampled bus values for checksum input.
 
-Target notifications use the existing metadata 40000023h with write cleared for reads. HDR Restart chaining, target-driven SCL, and HDR-mode CCC scheduling remain open.
+Target notifications use the existing metadata 40000023h with write cleared for reads. Use the chain service to combine reads and writes in one HDR session. Target-driven SCL and HDR-mode CCC scheduling remain open.
 
 ~~~systemverilog
 
@@ -31,3 +31,7 @@ Target notifications use the existing metadata 40000023h with write cleared for 
 
 
 Runtime qualification remains NOT_RUN.
+
+## HDR-BT restart chains
+
+See [Chain I3C HDR-BT reads and writes through HDR Restart](hdr_bt_chain.md). Runtime qualification remains NOT_RUN.

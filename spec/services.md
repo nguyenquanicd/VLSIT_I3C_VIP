@@ -137,3 +137,7 @@ See [Drive I3C HDR-BT writes from mode entry through target CRC acknowledgement]
 ## Managed HDR-BT reads
 
 See [Read I3C HDR-BT payloads with controller clocks and CRC verification](hdr_bt_read.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT restart chains
+
+See [Chain I3C HDR-BT reads and writes through HDR Restart](hdr_bt_chain.md). Runtime qualification remains NOT_RUN.

@@ -22,6 +22,20 @@ package i3c_hdr_bt_pkg;
                 BT_HEADER_PARITY,BT_NACK,BT_BAD_CRC,BT_CRC_UNVERIFIED,
                 BT_TIMEOUT,BT_RESET,BT_TERMINATED,BT_BUS_BUSY,BT_CAPABILITY,BT_READ_LIMIT} bt_status_t;
   typedef enum {BT_DATA_BYTE,BT_TRANSITION_BYTE,BT_DATA_CONTROL} bt_byte_kind_t;
+  typedef struct {
+    bt_header_t header;
+    octet_t format;
+    bt_bytes_t write_bytes;
+    int unsigned max_read_bytes,max_delay_bytes;
+  } bt_message_t;
+  typedef bt_message_t bt_messages_t[$];
+
+  typedef struct {
+    bt_status_t status;
+    bt_bytes_t read_bytes;
+    int unsigned transferred;
+  } bt_message_result_t;
+  typedef bt_message_result_t bt_message_results_t[$];
 
   function automatic int unsigned bt_data_lanes(input octet_t format);
     return int'(format[2:0])+1;

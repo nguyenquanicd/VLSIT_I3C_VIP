@@ -16,9 +16,23 @@ task automatic drive_hdr_bt_edges(const ref bt_edges_t edges,output bt_samples_t
   hdr_bt_sda_oe=0;
 endtask
 
-task automatic hdr_bt_exit_bus(input time hold_time);
-  scl=0; sda_out=1; sda_oe=1; hdr_bt_sda_oe=0;
+task automatic prepare_hdr_bt_boundary(input time hold_time);
+  scl=0; hdr_bt_sda_oe=0;
   #(hold_time);
+  sda_out=1; sda_oe=1;
+  #(hold_time);
+endtask
+
+task automatic hdr_bt_restart_bus(input time hold_time);
+  prepare_hdr_bt_boundary(hold_time);
+  repeat(2) begin
+    sda_out=0; #(hold_time); sda_out=1; #(hold_time);
+  end
+  scl=1; #(hold_time); scl=0; #(hold_time);
+endtask
+
+task automatic hdr_bt_exit_bus(input time hold_time);
+  prepare_hdr_bt_boundary(hold_time);
   for(int i=0;i<4;i++) begin
     sda_out=0; #(hold_time);
     if(i!=3) begin sda_out=1; #(hold_time); end
@@ -177,44 +191,79 @@ task automatic receive_hdr_bt_read(input bt_header_t header,input octet_t format
   else if(terminated) status=BT_TERMINATED;
 endtask
 
-task automatic run_hdr_bt_message(input address_t address,input octet_t format,
-    input logic [31:0] command,input bit crc32,read_en,allow_delay,input bt_bytes_t payload,
-    input int unsigned max_bytes,cycle_budget,max_delay_bytes,input time exit_hold,
-    output bt_bytes_t received,output int unsigned transferred,output bt_status_t status);
-  bt_header_t header,observed_header;
-  bt_edges_t encoded;
-  bt_samples_t observed;
-  bit entered,finished,ack;
+task automatic execute_hdr_bt_message(input bt_message_t request,
+                                     output bt_message_result_t result);
+  bt_header_t observed;
+  bt_edges_t edges;
+  bt_samples_t samples;
   int cursor;
-  transferred=0; received.delete(); status=BT_BAD_ARGUMENT;
-  if(!legal_da(address) || !valid_hdr_bt_format(format) || payload.size()%2 ||
-     (read_en && (group_members.exists(address) || !max_bytes || max_bytes%2)) ||
-     !cycle_budget || exit_hold<32ns || (shared_handoff && !controller_role_active)) return;
-  foreach(payload[i]) if($isunknown(payload[i])) return;
+  result.read_bytes.delete(); result.transferred=0;
+  result.status=bt_encode_header(request.header,request.format,
+                                group_members.exists(request.header.address),edges);
+  if(result.status!=BT_OK) return;
+  drive_hdr_bt_edges(edges,samples);
+  cursor=0;
+  result.status=bt_decode_header(samples,cursor,request.format,
+                                 group_members.exists(request.header.address),observed);
+  if(result.status!=BT_OK) return;
+  if(request.header.read_en)
+    receive_hdr_bt_read(request.header,request.format,request.max_read_bytes,
+                        request.max_delay_bytes,result.read_bytes,result.status);
+  else transmit_hdr_bt_write(request.header,request.format,request.write_bytes,
+                             result.transferred,result.status);
+endtask
+
+task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycle_budget,
+    input time pattern_hold,output bt_message_results_t results,output bt_status_t status);
+  bit entered,finished,acked;
+  bt_status_t overall;
+  results.delete(); status=BT_BAD_ARGUMENT; overall=BT_OK;
+  if(!messages.size() || !cycle_budget || pattern_hold<32ns ||
+     (shared_handoff && !controller_role_active)) return;
+  foreach(messages[i]) begin
+    bt_message_t request;
+    request=messages[i];
+    if(!valid_hdr_bt_format(request.format) || request.format[7:3]!=messages[0].format[7:3] ||
+       request.header.target_clock || request.header.ccc_continue ||
+       !legal_da(request.header.address) ||
+       !bt_valid_header(request.header,group_members.exists(request.header.address))) return;
+    if(request.header.read_en) begin
+      if(!request.max_read_bytes || request.max_read_bytes%2 || request.write_bytes.size() ||
+         (!request.header.disallow_delay && !request.max_delay_bytes)) return;
+    end else begin
+      if(request.write_bytes.size()%2) return;
+      foreach(request.write_bytes[j]) if($isunknown(request.write_bytes[j])) return;
+    end
+  end
   if(rst_n!==1) begin status=BT_RESET; return; end
   if(observed_scl!==1 || sda_in!==1) begin status=BT_BUS_BUSY; return; end
-  header='0; header.address=address; header.command=command; header.crc32=crc32;
-  header.read_en=read_en; header.disallow_delay=read_en && !allow_delay;
-  status=bt_encode_header(header,format,group_members.exists(address),encoded);
-  if(status!=BT_OK) return;
   fork begin
     fork
       begin
-        check_hdr_bt_capability(header,format,status);
+        const octet_t enter_bt=8'h23;
+        status=BT_OK;
+        foreach(messages[i]) begin
+          check_hdr_bt_capability(messages[i].header,messages[i].format,status);
+          if(status!=BT_OK) break;
+        end
         if(status==BT_OK) begin
-          const octet_t enter_bt=8'h23;
-          retry_header(8'hfc,4,ack);
-          if(!ack) status=BT_NACK;
+          retry_header(8'hfc,4,acked);
+          if(!acked) status=BT_NACK;
           else begin
             for(int j=7;j>=0;j--) sdr(enter_bt[j],1);
             sdr(~^enter_bt,1);
             entered=1;
-            drive_hdr_bt_edges(encoded,observed); cursor=0;
-            status=bt_decode_header(observed,cursor,format,group_members.exists(address),observed_header);
-            if(status==BT_OK) begin
-              if(read_en) receive_hdr_bt_read(header,format,max_bytes,max_delay_bytes,received,status);
-              else transmit_hdr_bt_write(header,format,payload,transferred,status);
+            foreach(messages[i]) begin
+              bt_message_result_t result;
+              if(i) hdr_bt_restart_bus(pattern_hold);
+              execute_hdr_bt_message(messages[i],result);
+              results.push_back(result);
+              status=result.status;
+              if(status inside {BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) begin
+                if(overall==BT_OK) overall=status;
+              end else if(status!=BT_OK) break;
             end
+            if(status inside {BT_OK,BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) status=overall;
           end
         end
         finished=1;
@@ -225,18 +274,39 @@ task automatic run_hdr_bt_message(input address_t address,input octet_t format,
     disable fork;
   end join
   if(!finished) status=BT_TIMEOUT;
-  if(rst_n!==1) begin idle(); transferred=0; received.delete(); status=BT_RESET; return; end
+  if(rst_n!==1) begin idle(); status=BT_RESET; return; end
   fork begin
     fork
       begin
-        if(entered) hdr_bt_exit_bus(exit_hold);
+        if(entered) hdr_bt_exit_bus(pattern_hold);
         else if(!finished) stop_bus();
       end
       wait(rst_n!==1);
     join_any
     disable fork;
   end join
-  if(rst_n!==1) begin idle(); transferred=0; received.delete(); status=BT_RESET; end
+  if(rst_n!==1) begin idle(); status=BT_RESET; end
+endtask
+
+task automatic run_hdr_bt_message(input address_t address,input octet_t format,
+    input logic [31:0] command,input bit crc32,read_en,allow_delay,input bt_bytes_t payload,
+    input int unsigned max_bytes,cycle_budget,max_delay_bytes,input time exit_hold,
+    output bt_bytes_t received,output int unsigned transferred,output bt_status_t status);
+  bt_message_t message;
+  bt_messages_t messages;
+  bt_message_results_t results;
+  message.header='0;
+  message.header.address=address; message.header.command=command;
+  message.header.crc32=crc32; message.header.read_en=read_en;
+  message.header.disallow_delay=read_en && !allow_delay;
+  message.format=format; message.write_bytes=payload;
+  message.max_read_bytes=max_bytes; message.max_delay_bytes=max_delay_bytes;
+  messages.push_back(message);
+  hdr_bt_chain(messages,cycle_budget,exit_hold,results,status);
+  received.delete(); transferred=0;
+  if(status!=BT_RESET && results.size()) begin
+    received=results[0].read_bytes; transferred=results[0].transferred;
+  end
 endtask
 
 task automatic hdr_bt_write(input address_t address,input octet_t format,

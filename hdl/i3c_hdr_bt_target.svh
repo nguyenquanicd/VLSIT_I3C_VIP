@@ -81,6 +81,8 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   lanes=bt_data_lanes(format); status=BT_TRUNCATED;
   // On a header-only transfer, the Exit Pattern ends the enclosing worker.
   sample_hdr_bt_edge(samples);
+  // The rising edge that validates Restart is not a Data Block edge.
+  #1ps;
   data_started=1;
   repeat(8/lanes-1) sample_hdr_bt_edge(samples);
   cursor=0;
@@ -188,51 +190,78 @@ task automatic hdr_bt_read_target(input bt_header_t header,input octet_t format,
   else status=terminated?BT_TERMINATED:BT_OK;
 endtask
 
+// HDR-BT shares the SDA0 framing patterns with the other HDR modes.
+task automatic wait_hdr_bt_boundary(output bit restart);
+  logic previous_scl,previous_sda;
+  int unsigned falls;
+  bit possible_restart;
+  realtime last_edge;
+  previous_scl=scl; previous_sda=sda; last_edge=$realtime;
+  restart=0;
+  forever begin
+    @(scl or sda);
+    if(scl!==previous_scl) begin
+      if(scl===1 && previous_scl===0 && possible_restart && $realtime-last_edge>=32ns) begin
+        restart=1; return;
+      end
+      falls=0; possible_restart=0;
+    end else if(sda!==previous_sda && scl===0) begin
+      if($realtime-last_edge<32ns || $isunknown({sda,previous_sda})) begin
+        falls=0; possible_restart=0;
+      end else if(sda===0) begin
+        falls++; possible_restart=0;
+        if(falls==4) return;
+      end else possible_restart=falls==2;
+    end
+    previous_scl=scl; previous_sda=sda; last_edge=$realtime;
+  end
+endtask
+
 task automatic receive_hdr_bt_message();
-  bt_header_t header;
-  bt_bytes_t bytes_q;
-  octet_t format;
-  bit accepted,data_started,body_completed;
-  bt_status_t status;
-  packet notice,response;
-  fork begin
-    fork
-      begin
-        hdr_bt_header_target(header,format,accepted,response);
-        if(accepted) begin
-          if(header.read_en) begin
-            data_started=1;
-            hdr_bt_read_target(header,format,response,bytes_q,status);
-          end else hdr_bt_body_target(header,format,data_started,bytes_q,status);
-          body_completed=1;
+  forever begin
+    bt_header_t header;
+    bt_bytes_t bytes_q;
+    octet_t format;
+    bit accepted,data_started,body_completed,restart;
+    bt_status_t status;
+    packet notice,response;
+    fork begin
+      fork
+        begin
+          hdr_bt_header_target(header,format,accepted,response);
+          if(accepted) begin
+            if(header.read_en) begin
+              data_started=1;
+              hdr_bt_read_target(header,format,response,bytes_q,status);
+            end else hdr_bt_body_target(header,format,data_started,bytes_q,status);
+            body_completed=1;
+          end
+          wait(1'b0);
         end
-        wait(1'b0);
-      end
-      begin
-        int falls;
-        while(falls<4) begin
-          @(negedge sda or posedge scl);
-          if(scl===1) falls=0;
-          else if(scl===0) falls++;
-        end
-      end
-    join_any
-    disable fork;
-  end join
-  sda_oe=0; hdr_bt_sda_oe=0;
-  // Match STOP before returning to the SDR decoder.
-  wait(scl===1 && sda===1);
-  if(accepted) begin
-    notice=new();
-    notice.address=header.address; notice.write=!header.read_en;
-    notice.meta=32'h40000023; notice.id=header.command;
-    notice.side.push_back(format);
-    notice.side.push_back(int'(header.crc32));
-    if(!body_completed) status=data_started?BT_TRUNCATED:BT_OK;
-    if(status==BT_OK || status==BT_TERMINATED)
-      foreach(bytes_q[i]) notice.data.push_back(bytes_q[i]);
-    notice.count=notice.data.size();
-    notice.code=int'(status);
-    notify_request(notice);
+        wait_hdr_bt_boundary(restart);
+      join_any
+      disable fork;
+    end join
+    sda_oe=0; hdr_bt_sda_oe=0;
+    if(accepted) begin
+      notice=new();
+      notice.address=header.address; notice.write=!header.read_en;
+      notice.meta=32'h40000023; notice.id=header.command;
+      notice.side.push_back(format);
+      notice.side.push_back(int'(header.crc32));
+      if(!body_completed) status=data_started?BT_TRUNCATED:BT_OK;
+      if(status==BT_OK || status==BT_TERMINATED)
+        foreach(bytes_q[i]) notice.data.push_back(bytes_q[i]);
+      notice.count=notice.data.size();
+      notice.code=int'(status);
+      notify_request(notice);
+    end
+    if(!restart) begin
+      // Match STOP before returning to the SDR decoder.
+      wait(scl===1 && sda===1);
+      return;
+    end
+    // Complete the Restart pulse before sampling the next header.
+    wait(scl===0);
   end
 endtask
