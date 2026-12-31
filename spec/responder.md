@@ -90,3 +90,7 @@ See [Implement direct I3C GETSTATUS Format 1 on controller and target](get_statu
 ## RSTACT and Target Reset Pattern
 
 See [Implement I3C RSTACT and Target Reset Pattern](target_reset.md). Runtime qualification remains NOT_RUN.
+
+## Group addresses and multicast writes
+
+See [Implement I3C group addressing and multicast writes](group_addressing.md). Runtime qualification remains NOT_RUN.

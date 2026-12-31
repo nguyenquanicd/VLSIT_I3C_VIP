@@ -193,6 +193,22 @@ endfunction
   event_request_t event_queue[$];
   bit [6:0] dynamic_addr;
   bit assigned,daa,direct_pending;
+  bit group_getcaps_format1;
+  int unsigned group_capacity=0;
+  bit [127:0] group_addresses;
+
+  function automatic bit group_ccc_read_target(input bit [7:0] header);
+    return assigned && group_capacity && header[7:1]==dynamic_addr && header[0] &&
+           direct_pending && group_getcaps_format1 && ccc==8'h95;
+  endfunction
+
+  function automatic bit group_ccc_continues(input byte unsigned command);
+    return group_capacity && (command inside {8'h95,8'h9b,8'h9c});
+  endfunction
+
+  function automatic bit group_accepts_ccc(input byte unsigned command);
+    return command inside {8'h80,8'h81,8'h89,8'h8a,8'h92,8'h9c};
+  endfunction
   bit reset_ibi_enabled=1,reset_join_enabled=1;
   bit ibi_enabled=1,join_enabled=1;
   function automatic bit directed_event_ccc(input byte unsigned code);
@@ -322,11 +338,12 @@ endfunction
     hdr_window_t win;
     q=new();
     for(int i=19;i>=0;i--) edge_bit(0,0,cmd[i]);
-    if(!assigned || cmd[9:3]!==dynamic_addr) begin
+    if(!assigned || $isunknown(cmd[9:3]) ||
+       (cmd[9:3]!==dynamic_addr && !(group_capacity && !cmd[17] && group_addresses[cmd[9:3]]))) begin
       // Stay in HDR until the exit detector sees the four SDA drops.
       wait(1'b0);
     end
-    rd=cmd[17]; q.meta=cmd[17:10]; q.address=dynamic_addr; q.write=!rd;
+    rd=cmd[17]; q.meta=cmd[17:10]; q.address=cmd[9:3]; q.write=!rd;
     if(cmd[19:18]!==1 || cmd[1:0]!==ddr_parity(cmd[17:2]) || cmd[0]!==1 ||
        $isunknown(cmd)) q.code=2;
     crc=ddr_crc(31,cmd[17:2]);
@@ -392,15 +409,22 @@ endfunction
     do @(negedge sda); while(scl!==1);
     forever begin
       logic [7:0] h,v;
-      bit restart,enter_hdr,read_turnaround,private_regs,private_sdr;
+      bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
       enter_hdr=0;
       q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
+      group_match=group_capacity && assigned && !$isunknown(h) &&
+                  group_addresses[h[7:1]];
       if(h==8'hfc) begin daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0; end
       if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
+          (group_match && !h[0] && (!direct_pending || group_accepts_ccc(ccc))) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
+           !(direct_pending && group_capacity && ccc==8'h9b &&
+             (h[0] || $countones(group_addresses)>=group_capacity)) &&
+           !(direct_pending && group_capacity && ccc==8'h9c && h[0]) &&
+           !(direct_pending && group_capacity && ccc==8'h95 && (!h[0] || !group_getcaps_format1)) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
            !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b)) &&
@@ -410,7 +434,7 @@ endfunction
         // Keep the CCC until the next repeated START or a terminating STOP.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
                               (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc) ||
-                              (target_reset_enable && ccc==8'h9a)) &&
+                              (target_reset_enable && ccc==8'h9a) || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
           forever begin
             @(sda);
@@ -442,13 +466,14 @@ endfunction
         end else q.code=2;
         q.data.push_back(v); notify_request(q); return;
       end
-      private_sdr=assigned && h[7:1]==dynamic_addr && h[7:1]!=7'h7e && !direct_pending;
+      private_sdr=assigned && (h[7:1]==dynamic_addr || group_match) &&
+                  h[7:1]!=7'h7e && !direct_pending;
       private_regs=register_mode && private_sdr;
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
                        (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc) ||
-                       (target_reset_enable && ccc==8'h9a);
+                       (target_reset_enable && ccc==8'h9a) || group_ccc_continues(ccc);
       end
       fork
         begin
@@ -458,6 +483,12 @@ endfunction
               r=new();
               for(int i=0;i<read_bytes;i++)
                 r.data.push_back(reg_byte((register_pointer+i)%register_capacity));
+            end else if(group_ccc_read_target(h) && q.meta==8'h95) begin
+              bit [1:0] advertised;
+              advertised=group_capacity>=3?2'd3:group_capacity[1:0];
+              r=new();
+              r.data.push_back(32'(enable_hdr));
+              r.data.push_back(32'({2'b00,advertised,4'h2}));
             end else if(q.meta inside {8'h8d,8'h8e,8'h8f}) begin
               r=new();
               case(q.meta)
@@ -513,7 +544,10 @@ endfunction
               if(getstatus_enable && assigned) status_protocol_error=1;
             end
             q.data.push_back(v);
-            if(h==8'hfc && q.data.size()>1) getstatus_format1=0;
+            if(h==8'hfc && q.data.size()>1) begin
+              getstatus_format1=0;
+              group_getcaps_format1=0;
+            end
             if(target_reset_enable && h==8'hfc && ccc==8'h9a && q.data.size()>1) begin
               rstact_direct_valid=q.data.size()==2 && !q.code;
               if(rstact_direct_valid) rstact_direct_selector=v;
@@ -535,11 +569,12 @@ endfunction
             if(h==8'hfc && q.data.size()==1 && !q.code && !$isunknown(v)) begin
               ccc=v; direct_pending=v[7];
               getstatus_format1=v==8'h90;
+              group_getcaps_format1=v==8'h95;
               if(enable_hdr && v==8'h20 && !q.code) begin
                 @(negedge scl); enter_hdr=1; break;
               end
               if(v==8'h07 && !assigned) daa=1;
-              if(v==8'h06) begin assigned=0; daa=0; end
+              if(v==8'h06) begin assigned=0; daa=0; group_addresses='0; end
             end
           end
           if(!enter_hdr) wait(1'b0);
@@ -561,6 +596,21 @@ endfunction
          q.data[0]==8'h2a && q.data.size()==2 && !q.code &&
          rstact_action_supported(q.data[1][7:0])) begin
         reset_action=q.data[1][7:0]; reset_action_valid=1; reset_escalation=0;
+      end
+      if(group_capacity && q.write && !q.code && !enter_hdr) begin
+        if(q.meta==8'h9b) begin
+          if(q.data.size()!=1 || $isunknown(q.data[0][7:0]) ||
+             q.data[0][0] || !legal_da(q.data[0][7:1]) ||
+             q.data[0][7:1] inside {dynamic_addr,static_addr}) q.code=2;
+          else group_addresses[q.data[0][7:1]]=1;
+        end else if(q.meta==8'h9c) begin
+          if(q.data.size()) q.code=2;
+          else if(group_match) group_addresses[h[7:1]]=0;
+          else group_addresses='0;
+        end else if(h==8'hfc && q.data.size()==1 && q.data[0]==8'h2c) begin
+          group_addresses='0;
+          q.meta=8'h2c;
+        end
       end
       if(private_regs) finish_private(q);
       if(length_limits_enable && q.write && !enter_hdr) begin
@@ -740,7 +790,9 @@ endfunction
       reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
-      if(action==8'h02 || !peripheral_reset_keeps_address) begin assigned=0; dynamic_addr=0; end
+      if(action==8'h02 || !peripheral_reset_keeps_address) begin
+        assigned=0; dynamic_addr=0; group_addresses='0;
+      end
       if(flush_on_reset) discard_queued();
     end
     observation=new();
@@ -784,7 +836,7 @@ endfunction
       end
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
       target_reset_patterns=0; last_target_reset=0;
-      daa=0; assigned=0; dynamic_addr=0; event_queue.delete();
+      daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       register_pointer=0;

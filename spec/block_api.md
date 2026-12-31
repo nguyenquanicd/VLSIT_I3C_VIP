@@ -59,3 +59,7 @@ See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
 ## RSTACT and Target Reset Pattern
 
 See [Implement I3C RSTACT and Target Reset Pattern](target_reset.md). Runtime qualification remains NOT_RUN.
+
+## Group addresses and multicast writes
+
+See [Implement I3C group addressing and multicast writes](group_addressing.md). Runtime qualification remains NOT_RUN.

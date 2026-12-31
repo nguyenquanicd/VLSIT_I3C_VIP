@@ -1281,3 +1281,47 @@ class i3c_target_reset_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_target_reset_cmd) i3c_target_reset_seq;
+
+
+class i3c_group_address_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_group_address_cmd)
+  bit p_reset;
+  bit p_broadcast;
+  bit [6:0] p_address;
+  bit [6:0] p_targets[$];
+  bit [127:0] p_occupied;
+  int unsigned p_completed;
+  int unsigned p_status;
+  function new(string name="i3c_group_address_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_group_address_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_reset=src.p_reset;
+    p_broadcast=src.p_broadcast;
+    p_address=src.p_address;
+    p_targets=src.p_targets;
+    p_occupied=src.p_occupied;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_group_address_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    return p_reset==other.p_reset && p_broadcast==other.p_broadcast &&
+           p_address==other.p_address && p_targets===other.p_targets &&
+           p_occupied==other.p_occupied && p_completed===other.p_completed &&
+           p_status===other.p_status && super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    p_completed=0;
+    if(p_reset) bus.reset_group_addresses(p_broadcast,p_address,p_status);
+    else if(!p_broadcast)
+      bus.assign_group_address(p_address,p_targets,p_occupied,p_completed,p_status);
+    else p_status=1;
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_group_address_cmd) i3c_group_address_seq;

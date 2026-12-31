@@ -61,3 +61,7 @@ This models I3C protocol state. Debug Network Adaptor resets, linked Virtual Tar
 
 
 Runtime qualification remains NOT_RUN.
+
+## Group addresses and multicast writes
+
+See [Implement I3C group addressing and multicast writes](group_addressing.md). Runtime qualification remains NOT_RUN.

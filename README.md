@@ -132,3 +132,7 @@ See [Implement I3C read write and IBI length controls](spec/length_cccs.md). Run
 ## RSTACT and Target Reset Pattern
 
 See [Implement I3C RSTACT and Target Reset Pattern](spec/target_reset.md). Runtime qualification remains NOT_RUN.
+
+## Group addresses and multicast writes
+
+See [Implement I3C group addressing and multicast writes](spec/group_addressing.md). Runtime qualification remains NOT_RUN.

@@ -55,11 +55,26 @@ task automatic stop_bus();
 endtask
 bit [7:0] capabilities[bit[6:0]];
 byte unsigned active_endxfer[bit[6:0]];
+bit [127:0] group_members[bit [6:0]];
+
+function automatic bit [127:0] group_address_mask();
+  bit [127:0] mask;
+  mask='0;
+  foreach(group_members[a]) if(group_members[a]) mask[a]=1;
+  return mask;
+endfunction
+
+function automatic void forget_group_member(input bit [6:0] address);
+  foreach(group_members[a]) begin
+    group_members[a][address]=0;
+    if(!group_members[a]) group_members.delete(a);
+  end
+endfunction
 function automatic void forget_target(input bit [6:0] addr);
   capabilities.delete(addr); active_endxfer.delete(addr);
 endfunction
 always @(negedge rst_n) begin
-  capabilities.delete(); active_endxfer.delete();
+  capabilities.delete(); active_endxfer.delete(); group_members.delete();
 end
 task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
                          input bit [7:0] payload[$],output bit ack);
@@ -73,9 +88,23 @@ task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
       sdr(~^payload[i],1);
     end
   end
-  if(ack && cmd==8'h06) begin capabilities.delete(); active_endxfer.delete(); end
+  if(ack && cmd==8'h06) begin
+    capabilities.delete(); active_endxfer.delete(); group_members.delete();
+  end
+  if(ack && cmd==8'h2c) group_members.delete();
+  if(ack && cmd==8'h9c) begin
+    if(group_members.exists(dest)) group_members.delete(dest);
+    else forget_group_member(dest);
+  end
+  if(ack && cmd==8'h9b && payload.size()==1 && !payload[0][0] &&
+     legal_da(payload[0][7:1]) && payload[0][7:1]!=dest)
+    group_members[payload[0][7:1]][dest]=1;
   if(ack && (cmd inside {8'h87,8'h88}) && payload.size()) begin
     forget_target(dest); forget_target(payload[0][7:1]);
+    if(cmd==8'h88) foreach(group_members[a]) if(group_members[a][dest]) begin
+      group_members[a][dest]=0;
+      group_members[a][payload[0][7:1]]=1;
+    end
   end
   stop_bus();
 endtask
@@ -121,8 +150,8 @@ task automatic daa_discover(input bit [6:0] addresses[$],input bit [127:0] occup
   bit ack;
   bit [127:0] reserved;
   bit [127:0] used;
-  reserved=occupied;
-  identities.delete(); used=occupied; status=1;
+  reserved=occupied|group_address_mask();
+  identities.delete(); used=reserved; status=1;
   if(!addresses.size()) return;
   foreach(addresses[i]) begin
     if(!legal_da(addresses[i]) || used[addresses[i]]) return;
@@ -269,7 +298,7 @@ task automatic set_dynamic(input bit from_static,input bit [6:0] dest,new_addr,
   bit [7:0] payload[$];
   bit ack;
   status=1;
-  if(!legal_da(new_addr) || (occupied[new_addr] && new_addr!=dest) ||
+  if(!legal_da(new_addr) || group_members.exists(new_addr) || (occupied[new_addr] && new_addr!=dest) ||
      (from_static ? (dest<8 || dest>=120) : !legal_da(dest))) return;
   if(sda_in!==1 || scl!==1) begin status=3; return; end
   payload.push_back({new_addr,1'b0});
@@ -494,7 +523,9 @@ task automatic target_reset(input bit use_broadcast,input byte unsigned broadcas
             else begin status=ack_level===1?2:5; stop_bus(); end
           end
         end
-        if(!status) begin capabilities.delete(); active_endxfer.delete(); end
+        if(!status) begin
+          capabilities.delete(); active_endxfer.delete(); group_members.delete();
+        end
         done=1;
       end
       wait(rst_n!==1);
@@ -543,6 +574,72 @@ task automatic retry_header(input byte unsigned h,input int unsigned attempts,ou
     repeat(2+(1<<(i>6?6:i))) tick();
   end
 endtask
+task automatic group_capability(input bit [6:0] address,
+                                output bit [1:0] capacity_code,output int unsigned status);
+  logic [7:0] capability[$];
+  capacity_code=0;
+  status=1;
+  if(group_members.exists(address)) return;
+  ccc_read_bytes(8'h95,address,2,4,capability,status);
+  if(!status) capacity_code=capability[1][5:4];
+endtask
+
+task automatic assign_group_address(input bit [6:0] group_addr,input bit [6:0] targets[$],
+    input bit [127:0] occupied,output int unsigned completed,status);
+  logic ack_level;
+  bit ack,done;
+  completed=0; status=1;
+  if(!legal_da(group_addr) || !targets.size() ||
+     (occupied[group_addr] && !group_members.exists(group_addr))) return;
+  foreach(targets[i]) begin
+    if(!legal_da(targets[i]) || targets[i]==group_addr || group_members.exists(targets[i])) return;
+    for(int j=0;j<i;j++) if(targets[i]==targets[j]) return;
+  end
+  if(rst_n!==1) begin status=6; return; end
+  if(scl!==1 || sda_in!==1) begin status=3; return; end
+  fork begin
+    fork
+      begin
+        retry_header(8'hfc,4,ack);
+        status=ack?0:2;
+        if(ack) begin
+          const byte unsigned opcode=8'h9b;
+          bit [7:0] encoded;
+          for(int j=7;j>=0;j--) sdr(opcode[j],1);
+          sdr(~^opcode,1);
+          encoded={group_addr,1'b0};
+          foreach(targets[i]) begin
+            if(!group_members.exists(group_addr) || !group_members[group_addr][targets[i]]) begin
+              header_level({targets[i],1'b0},ack_level);
+              if(ack_level!==0) begin status=ack_level===1?2:5; break; end
+              for(int j=7;j>=0;j--) sdr(encoded[j],1);
+              sdr(~^encoded,1);
+              group_members[group_addr][targets[i]]=1;
+            end
+            completed++;
+          end
+          stop_bus();
+        end
+        done=1;
+      end
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done || rst_n!==1) begin idle(); completed=0; status=6; end
+endtask
+
+task automatic reset_group_addresses(input bit broadcast,input bit [6:0] address,
+                                     output int unsigned status);
+  bit ack;
+  status=1;
+  if(!broadcast && !legal_da(address)) return;
+  if(rst_n!==1) begin status=6; return; end
+  if(scl!==1 || sda_in!==1) begin status=3; return; end
+  ccc_write(broadcast?8'h2c:8'h9c,address,{},ack);
+  status=ack?0:2;
+endtask
+
 task automatic discover_hdr(input bit[6:0] address,output bit supported);
   bit ack;
   bit[7:0] cmd;
@@ -568,6 +665,18 @@ task automatic hdr_exit();
   repeat(4) begin sda_out=1; tick(); sda_out=0; tick(); end
   stop_bus();
 endtask
+task automatic group_hdr_supported(input bit [6:0] address,output bit supported);
+  logic [7:0] capability[$];
+  int unsigned rc;
+  supported=0;
+  if(!group_members.exists(address) || !group_members[address]) return;
+  for(int i=0;i<128;i++) if(group_members[address][i]) begin
+    ccc_read_bytes(8'h95,i[6:0],2,4,capability,rc);
+    if(rc || !capability[0][0]) return;
+  end
+  supported=1;
+endtask
+
 // Fixed-length DDR using default write preamble and target-driven read data.
 task automatic managed_ddr(input byte unsigned opcode,input bit[6:0] address,
     inout bit[15:0] data[$],output int status);
@@ -579,10 +688,14 @@ task automatic managed_ddr(input byte unsigned opcode,input bit[6:0] address,
   bit[15:0] command,decoded[$];
   status=4;
   if(!data.size()) return;
-  if(!capabilities.exists(address)) begin
+  if(group_members.exists(address)) begin
+    if(opcode[7]) return;
+    group_hdr_supported(address,capable);
+    if(!capable) return;
+  end else if(!capabilities.exists(address)) begin
     discover_hdr(address,capable); if(!capable) return;
   end
-  if(!capabilities[address][0]) return;
+  if(!group_members.exists(address) && !capabilities[address][0]) return;
   retry_header(8'hfc,4,ack); if(!ack) return;
   cmd='h20;
   for(int i=7;i>=0;i--) sdr(cmd[i],1);
@@ -626,10 +739,16 @@ task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
   logic [9:0] trailer;
   rd=opcode[7]; transferred=0; status=4;
   if((rd && !max_read) || (!rd && !data.size()) || !ddr_setup_ticks || !ddr_hold_ticks) return;
-  if(!capabilities.exists(address)) begin
-    discover_hdr(address,supported); if(!supported) return;
+  if(group_members.exists(address)) begin
+    if(rd) return;
+    group_hdr_supported(address,supported);
+    if(!supported) return;
+  end else begin
+    if(!capabilities.exists(address)) begin
+      discover_hdr(address,supported); if(!supported) return;
+    end
+    if(!capabilities[address][0]) return;
   end
-  if(!capabilities[address][0]) return;
   retry_header('hfc,4,ack); if(!ack) return;
   enter_cmd='h20;
   for(int i=7;i>=0;i--) sdr(enter_cmd[i],1);
@@ -752,7 +871,7 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
   incoming.delete(); event_headers.delete(); event_bytes.delete();
   event_lengths.delete(); event_codes.delete(); loss_bits.delete();
   transferred=0; status=1;
-  if(!attempts || !budget || !legal_da(dest) ||
+  if(!attempts || !budget || !legal_da(dest) || (rd && group_members.exists(dest)) ||
      (rd && (!read_count || outgoing.size())) ||
      (!rd && (read_count || !outgoing.size()))) return;
   if(use_pointer) begin
@@ -873,12 +992,12 @@ task automatic join_discover(input bit [127:0] candidates,occupied,allowed,with_
   bit done,joined;
   bit [127:0] held;
   logic [63:0] accepted[$];
-  status=1; reserved=occupied; held=occupied; joined=!wait_for_join;
+  status=1; reserved=occupied|group_address_mask(); held=reserved; joined=!wait_for_join;
   assigned.delete(); identities.delete(); event_headers.delete(); event_bytes.delete();
   event_lengths.delete(); event_codes.delete(); loss_bits.delete();
   if(!budget || !attempts) return;
   for(int i=0;i<128;i++)
-    if(candidates[i] && !occupied[i] && legal_da(i[6:0])) pool.push_back(i[6:0]);
+    if(candidates[i] && !reserved[i] && legal_da(i[6:0])) pool.push_back(i[6:0]);
   if(!pool.size()) begin status=8; return; end
   status=7;
   fork begin
@@ -953,18 +1072,19 @@ task automatic remap_dynamic(input bit [6:0] original[$],desired[$],
   bit done;
   int remaining;
   owners.delete(); destinations.delete(); current.delete();
-  reserved=occupied; completed=0; status=1;
+  reserved=occupied|group_address_mask(); completed=0; status=1;
   if(!original.size() || original.size()!=desired.size() ||
      original.size()!=identities.size() || (execute_plan && !budget)) return;
   initial_slots=0; goals=0; remaining=0;
   foreach(original[i]) begin
     if(!legal_da(original[i]) || !legal_da(desired[i]) || initial_slots[original[i]] ||
+       group_members.exists(original[i]) || group_members.exists(desired[i]) ||
        goals[desired[i]] || $isunknown(identities[i])) return;
     for(int j=0;j<i;j++) if(identities[j]==identities[i]) return;
     initial_slots[original[i]]=1; goals[desired[i]]=1;
     if(original[i]!=desired[i]) remaining++;
   end
-  used=occupied|initial_slots; reserved=used;
+  used=occupied|initial_slots|group_address_mask(); reserved=used;
   current=original; simulated=original;
   if(|(goals & occupied & ~initial_slots)) return;
   temporary=0;
