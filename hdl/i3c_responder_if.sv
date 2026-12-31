@@ -200,6 +200,91 @@ endfunction
   bit group_getcaps_format1;
   int unsigned group_capacity=0;
   bit [127:0] group_addresses;
+  bit mlane_enabled,separate_group_ml;
+  ml_formats_t hdr_bt_formats;
+  octet_t hdr_bt_dynamic_format,hdr_bt_group_formats[address_t];
+  logic [7:0] mlane_selector;
+
+  function automatic bit configure_mlane(input ml_formats_t formats,input bit separate);
+    if(running || !formats[0] || group_capacity>15 || (separate && !group_capacity)) return 0;
+    for(int i=0;i<256;i++) if(formats[i] && !valid_hdr_bt_format(octet_t'(i))) return 0;
+    if(formats[8'h1b] && !formats[8'h19]) return 0;
+    mlane_enabled=1; separate_group_ml=separate; hdr_bt_formats=formats;
+    return 1;
+  endfunction
+
+  function automatic bit lookup_hdr_bt_format(input address_t addr,output octet_t format);
+    format=hdr_bt_dynamic_format;
+    if(!mlane_enabled || !assigned) return 0;
+    if(addr==dynamic_addr) return 1;
+    if(!group_addresses[addr]) return 0;
+    if(separate_group_ml) format=hdr_bt_group_formats[addr];
+    return 1;
+  endfunction
+
+  function automatic bit mlane_ack(input logic [7:0] header,input bit group_match);
+    if(!mlane_enabled || $isunknown(mlane_selector)) return 0;
+    if(group_match) return !header[0] && separate_group_ml && mlane_selector==ML_HDR_BT;
+    case(mlane_selector)
+      ML_FORMATS: return header[0];
+      ML_HDR_BT: return 1;
+      ML_RESET: return !header[0] && hdr_bt_dynamic_format[7:3]==0;
+      ML_GROUP_CAPS: return header[0] && group_capacity!=0;
+      ML_GROUP_REPORT: return header[0] && separate_group_ml;
+      default: return 0;
+    endcase
+  endfunction
+
+  function automatic packet read_mlane();
+    packet reply;
+    reply=new();
+    case(mlane_selector)
+      ML_FORMATS: begin
+        for(int i=0;i<256;i++) if(hdr_bt_formats[i]) begin
+          reply.data.push_back(ML_HDR_BT);
+          reply.data.push_back(octet_t'(i));
+        end
+      end
+      ML_HDR_BT: reply.data.push_back(hdr_bt_dynamic_format);
+      ML_GROUP_CAPS: reply.data.push_back({2'b00,4'($countones(group_addresses)),
+                                           1'b0,separate_group_ml});
+      ML_GROUP_REPORT: begin
+        reply.data.push_back(group_capacity);
+        foreach(hdr_bt_group_formats[g]) begin
+          reply.data.push_back(g);
+          reply.data.push_back(ML_HDR_BT);
+          reply.data.push_back(hdr_bt_group_formats[g]);
+        end
+        if(hdr_bt_group_formats.num()<group_capacity)
+          repeat(3) reply.data.push_back(0);
+      end
+      default: ;
+    endcase
+    return reply;
+  endfunction
+
+  function automatic void write_mlane(input packet q,input bit broadcast,group_match);
+    octet_t format;
+    int first;
+    first=broadcast?2:0;
+    q.meta=broadcast?MLANE_BCAST:MLANE_DIRECT;
+    q.side.push_back(mlane_selector);
+    if(q.code) return;
+    if(mlane_selector===ML_RESET && q.data.size()==first && !group_match) format=0;
+    else if(mlane_selector===ML_HDR_BT && q.data.size()==first+1 &&
+            valid_hdr_bt_format(q.data[first][7:0])) format=q.data[first][7:0];
+    else begin q.code=2; return; end
+    if(!hdr_bt_formats[format] ||
+       (!broadcast && (group_match || hdr_bt_dynamic_format[7:3]!=0) &&
+        hdr_bt_dynamic_format[7:3]!=format[7:3])) begin q.code=2; return; end
+    if(group_match) hdr_bt_group_formats[q.address[6:0]]=format;
+    else begin
+      if(broadcast || format[7:3]!=hdr_bt_dynamic_format[7:3] || mlane_selector==ML_RESET)
+        foreach(hdr_bt_group_formats[g])
+          hdr_bt_group_formats[g]=broadcast?format:common_hdr_bt_format(format);
+      hdr_bt_dynamic_format=format;
+    end
+  endfunction
 
   function automatic bit group_ccc_read_target(input bit [7:0] header);
     return assigned && group_capacity && header[7:1]==dynamic_addr && header[0] &&
@@ -211,7 +296,7 @@ endfunction
   endfunction
 
   function automatic bit group_accepts_ccc(input byte unsigned command);
-    return command inside {8'h80,8'h81,8'h89,8'h8a,8'h92,8'h9c};
+    return command inside {8'h80,8'h81,8'h89,8'h8a,8'h92,8'h9c,MLANE_DIRECT};
   endfunction
   bit reset_ibi_enabled=1,reset_join_enabled=1;
   bit ibi_enabled=1,join_enabled=1;
@@ -521,16 +606,18 @@ endfunction
                   group_addresses[h[7:1]];
       if(h==8'hfc) begin
         daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
-        handoff_selector_seen=0; handoff_selector='x;
+        handoff_selector_seen=0; handoff_selector='x; mlane_selector='x;
       end
       if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
-          (group_match && !h[0] && (!direct_pending || group_accepts_ccc(ccc))) ||
+          (group_match && !h[0] && (!direct_pending || (group_accepts_ccc(ccc) &&
+            (ccc!=MLANE_DIRECT || mlane_ack(h,1))))) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
            !(direct_pending && group_capacity && ccc==8'h9b &&
              (h[0] || $countones(group_addresses)>=group_capacity)) &&
            !(direct_pending && group_capacity && ccc==8'h9c && h[0]) &&
+           !(direct_pending && ccc==MLANE_DIRECT && !mlane_ack(h,0)) &&
            !(direct_pending && role_ccc(ccc) && (controller_capable() || handoff_selector_seen) &&
              (!h[0] || !role_read_supported(ccc))) &&
            !(direct_pending && group_capacity && ccc==GETCAPS && (!h[0] ||
@@ -546,7 +633,7 @@ endfunction
         // Keep the CCC until the next repeated START or a terminating STOP.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,8'h91}) || directed_event_ccc(ccc) ||
                               (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
-                              (target_reset_enable && ccc==8'h9a) || group_ccc_continues(ccc)) &&
+                              (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
           forever begin
             @(sda);
@@ -585,7 +672,7 @@ endfunction
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
                        (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
-                       (target_reset_enable && ccc==8'h9a) || group_ccc_continues(ccc);
+                       (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc);
       end
       fork
         begin
@@ -595,6 +682,9 @@ endfunction
               r=new();
               for(int i=0;i<read_bytes;i++)
                 r.data.push_back(reg_byte((register_pointer+i)%register_capacity));
+            end else if(q.meta==MLANE_DIRECT) begin
+              q.side.push_back(mlane_selector);
+              r=read_mlane();
             end else if(handoff_selector_seen && handoff_selector===ROLE_SELECTOR &&
                        role_ccc(q.meta[7:0])) begin
               r=new();
@@ -694,6 +784,9 @@ endfunction
               rstact_direct_valid=q.data.size()==2 && !q.code;
               if(rstact_direct_valid) rstact_direct_selector=v;
             end
+            if(h==8'hfc && ccc inside {MLANE_BCAST,MLANE_DIRECT} && q.data.size()>1 &&
+               (q.data.size()==2 || ccc==MLANE_DIRECT))
+              mlane_selector=q.data.size()==2 && !q.code?v:'x;
             if(enable_hdr && h==8'hfc && q.data.size()==2) defining_byte=v;
             if(enable_hdr && ((q.meta==8'h92 && q.data.size()==1) ||
                (h==8'hfc && ccc=='h12 && q.data.size()==3)) && !q.code) begin
@@ -716,7 +809,9 @@ endfunction
                 @(negedge scl); enter_hdr=1; break;
               end
               if(v==8'h07 && !assigned) daa=1;
-              if(v==8'h06) begin assigned=0; daa=0; group_addresses='0; end
+              if(v==8'h06) begin
+                assigned=0; daa=0; group_addresses='0; hdr_bt_group_formats.delete();
+              end
             end
           end
           if(!enter_hdr) wait(1'b0);
@@ -739,18 +834,30 @@ endfunction
          rstact_action_supported(q.data[1][7:0])) begin
         reset_action=q.data[1][7:0]; reset_action_valid=1; reset_escalation=0;
       end
+      if(mlane_enabled && q.write && !enter_hdr) begin
+        if(h==8'hfc && q.data.size() && q.data[0]==MLANE_BCAST) write_mlane(q,1,0);
+        else if(q.meta==MLANE_DIRECT) write_mlane(q,0,group_match);
+      end
       if(group_capacity && q.write && !q.code && !enter_hdr) begin
         if(q.meta==8'h9b) begin
           if(q.data.size()!=1 || $isunknown(q.data[0][7:0]) ||
              q.data[0][0] || !legal_da(q.data[0][7:1]) ||
              q.data[0][7:1] inside {dynamic_addr,static_addr}) q.code=2;
-          else group_addresses[q.data[0][7:1]]=1;
+          else begin
+            if(mlane_enabled && separate_group_ml && !group_addresses[q.data[0][7:1]])
+              hdr_bt_group_formats[q.data[0][7:1]]=common_hdr_bt_format(hdr_bt_dynamic_format);
+            group_addresses[q.data[0][7:1]]=1;
+          end
         end else if(q.meta==8'h9c) begin
           if(q.data.size()) q.code=2;
-          else if(group_match) group_addresses[h[7:1]]=0;
-          else group_addresses='0;
+          else if(group_match) begin
+            group_addresses[h[7:1]]=0;
+            hdr_bt_group_formats.delete(h[7:1]);
+          end else begin
+            group_addresses='0; hdr_bt_group_formats.delete();
+          end
         end else if(h==8'hfc && q.data.size()==1 && q.data[0]==8'h2c) begin
-          group_addresses='0;
+          group_addresses='0; hdr_bt_group_formats.delete();
           q.meta=8'h2c;
         end
       end
@@ -973,8 +1080,10 @@ endfunction
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
+      hdr_bt_dynamic_format=0;
+      foreach(hdr_bt_group_formats[g]) hdr_bt_group_formats[g]=0;
       if(action==8'h02 || !peripheral_reset_keeps_address) begin
-        assigned=0; dynamic_addr=0; group_addresses='0;
+        assigned=0; dynamic_addr=0; group_addresses='0; hdr_bt_group_formats.delete();
       end
       if(flush_on_reset) discard_queued();
     end
@@ -1035,6 +1144,7 @@ endfunction
       role_offers_committed=0; last_role_response='x;
       role_stale=0; role_waiting_groups=0; role_processing_until=0; bus_activity_hint=0;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
+      hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;

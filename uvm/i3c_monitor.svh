@@ -340,7 +340,8 @@ class i3c_monitor extends uvm_monitor;
         if(!accepted) begin item.malformed=1; item.reason="Invalid topology announcement"; end
         return;
       end
-      if(item.observed_ccc inside {8'h90,8'h94,8'h95} && item.words.size()==2) begin
+      if(item.observed_ccc inside {8'h90,8'h94,8'h95,i3c_topology_pkg::MLANE_DIRECT} &&
+         item.words.size()==2) begin
         if(item.ninth.size()!=2 || $isunknown(item.words[1][7:0]) ||
            item.ninth[1]!==~^item.words[1][7:0]) return;
         item.observed_defining=item.words[1][7:0];
@@ -359,6 +360,12 @@ class i3c_monitor extends uvm_monitor;
         end else if(item.observed_ccc==8'h9a && item.repeated_end) begin
           pending_ccc=8'h9a; pending_defining=item.words[1][7:0];
         end
+        return;
+      end
+      if(item.observed_ccc==i3c_topology_pkg::MLANE_BCAST) begin
+        if(item.words.size() inside {2,3} && item.ninth.size()==item.words.size() &&
+           !$isunknown(item.words[1][7:0]) && item.ninth[1]===~^item.words[1][7:0])
+          item.observed_defining=item.words[1][7:0];
         return;
       end
       if(item.words.size()!=1) return;
@@ -390,10 +397,10 @@ class i3c_monitor extends uvm_monitor;
       return;
     end
     if(item.repeated_end && !item.malformed && item.read_en &&
-       cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f,8'h90,8'h94,8'h95}) begin
+       cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f,8'h90,8'h94,8'h95,i3c_topology_pkg::MLANE_DIRECT}) begin
       pending_ccc=cmd; pending_defining=selector;
     end
-    if(item.repeated_end && !item.malformed && cmd inside {8'h9a,8'h9b,8'h9c}) begin
+    if(item.repeated_end && !item.malformed && cmd inside {8'h9a,8'h9b,8'h9c,i3c_topology_pkg::MLANE_DIRECT}) begin
       pending_ccc=cmd;
       pending_defining=selector;
     end

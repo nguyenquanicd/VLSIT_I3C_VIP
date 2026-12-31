@@ -7,6 +7,28 @@ package i3c_topology_pkg;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
   localparam octet_t GETSTATUS=8'h90, GETMXDS=8'h94, GETCAPS=8'h95, ROLE_SELECTOR=8'h91;
+  localparam octet_t MLANE_BCAST=8'h2d, MLANE_DIRECT=8'h9d;
+  localparam octet_t ML_FORMATS=8'hff, ML_RESET=8'h7f, ML_HDR_BT=8'h23;
+  localparam octet_t ML_GROUP_CAPS=8'h9b, ML_GROUP_REPORT=8'h9c;
+  typedef bit [255:0] ml_formats_t;
+  typedef struct packed {
+    address_t addr;
+    octet_t mode,format;
+  } ml_group_format_t;
+  typedef ml_group_format_t ml_group_formats_t[$];
+
+  function automatic bit valid_hdr_bt_format(input logic [7:0] format);
+    return !$isunknown(format) && format inside {8'h00,8'h01,8'h03,8'h19,8'h1b,8'h3b};
+  endfunction
+
+  function automatic octet_t common_hdr_bt_format(input octet_t format);
+    case(format[7:3])
+      5'd3: return 8'h19;
+      5'd7: return 8'h3b;
+      default: return 0;
+    endcase
+  endfunction
+
   typedef struct packed {
     bit capabilities_valid,capabilities2_valid,delay_valid,precr_valid;
     logic [7:0] crcaps1,crcaps2,crhdly;

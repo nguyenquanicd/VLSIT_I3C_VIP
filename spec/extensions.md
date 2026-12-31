@@ -40,3 +40,7 @@ See the [combined mode API](combinations.md). Runtime qualification is deferred.
 ## I3C target capability, ENDXFER and HDR-DDR responses
 
 See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
+
+## HDR-BT group lane configuration
+
+See [Configure and read back I3C HDR-BT group formats through MLANE](group_mlane.md). Runtime qualification remains NOT_RUN.

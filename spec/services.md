@@ -121,3 +121,7 @@ See [Negotiate I3C secondary readiness and controller handoff delay](handoff_pre
 ## Automatic controller pass-back
 
 See [Return borrowed I3C controller role to the prior owner](controller_pass_back.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT group lane configuration
+
+See [Configure and read back I3C HDR-BT group formats through MLANE](group_mlane.md). Runtime qualification remains NOT_RUN.

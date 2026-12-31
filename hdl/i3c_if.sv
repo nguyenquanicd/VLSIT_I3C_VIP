@@ -70,4 +70,5 @@ interface i3c_if(input logic clk, rst_n);
     .sda_out(sda_out),.sda_oe(shared_handoff?shared_sda_oe:sda_oe),.sda_in(sda_in));
   `include "i3c_block.svh"
   `include "i3c_handoff.svh"
+  `include "i3c_mlane.svh"
 endinterface

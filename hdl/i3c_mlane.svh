@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: Apache-2.0
+
+task automatic read_mlane_bytes(input address_t address,input octet_t selector,
+    input int unsigned minimum,maximum,output logic [7:0] bytes_q[$],output int unsigned status);
+  status=1; bytes_q.delete();
+  if(!legal_da(address) || group_members.exists(address) ||
+     (shared_handoff && !controller_role_active)) return;
+  if(rst_n!==1) begin status=6; return; end
+  ccc_read_bytes(MLANE_DIRECT,address,minimum,maximum,bytes_q,status,1,selector,1);
+endtask
+
+task automatic read_hdr_bt_formats(input address_t address,output ml_formats_t formats,
+                                  output int unsigned status);
+  logic [7:0] bytes_q[$];
+  formats='0;
+  read_mlane_bytes(address,ML_FORMATS,2,256,bytes_q,status);
+  if(status) return;
+  if(bytes_q.size()%2) begin status=5; return; end
+  for(int i=0;i<bytes_q.size();i+=2) if(bytes_q[i]==ML_HDR_BT) begin
+    if(!valid_hdr_bt_format(bytes_q[i+1]) || formats[bytes_q[i+1]]) begin
+      status=5; formats='0; return;
+    end
+    formats[bytes_q[i+1]]=1;
+  end
+endtask
+
+task automatic read_hdr_bt_format(input address_t address,output octet_t format,
+                                 output int unsigned status);
+  logic [7:0] bytes_q[$];
+  format=0;
+  read_mlane_bytes(address,ML_HDR_BT,1,1,bytes_q,status);
+  if(!status) begin
+    if(!valid_hdr_bt_format(bytes_q[0])) status=5;
+    else format=bytes_q[0];
+  end
+endtask
+
+task automatic read_group_ml_capability(input address_t address,
+    output bit separate,output int unsigned assigned_count,status);
+  logic [7:0] bytes_q[$];
+  separate=0; assigned_count=0;
+  read_mlane_bytes(address,ML_GROUP_CAPS,1,1,bytes_q,status);
+  if(!status) begin
+    if(bytes_q[0][1]) status=5;
+    else begin separate=bytes_q[0][0]; assigned_count=int'(bytes_q[0][5:2]); end
+  end
+endtask
+
+task automatic read_group_ml_report(input address_t address,
+    output ml_group_formats_t formats,output int unsigned slot_count,status);
+  logic [7:0] bytes_q[$];
+  bit empty_seen;
+  bit [127:0] seen_bt;
+  formats.delete(); slot_count=0;
+  read_mlane_bytes(address,ML_GROUP_REPORT,1,766,bytes_q,status);
+  if(status) return;
+  slot_count=int'(bytes_q[0]);
+  if((bytes_q.size()-1)%3 || bytes_q.size()>1+3*slot_count) begin status=5; return; end
+  for(int i=1;i<bytes_q.size();i+=3) begin
+    ml_group_format_t entry;
+    entry={bytes_q[i][6:0],bytes_q[i+1],bytes_q[i+2]};
+    if(bytes_q[i]==0) begin
+      if(entry.mode || entry.format) begin status=5; break; end
+      empty_seen=1;
+    end else if(bytes_q[i][7] || !legal_da(entry.addr) || empty_seen) begin
+      status=5; break;
+    end else if(entry.mode==ML_HDR_BT) begin
+      if(seen_bt[entry.addr] || !valid_hdr_bt_format(entry.format)) begin status=5; break; end
+      seen_bt[entry.addr]=1;
+      formats.push_back(entry);
+    end
+  end
+  if(bytes_q.size()!=1+3*slot_count && !empty_seen) status=5;
+  if(status) begin formats.delete(); slot_count=0; end
+endtask
+
+task automatic write_mlane_bytes(input bit broadcast,input address_t address,
+    input octet_t selector,input payload_t bytes_q,output int unsigned status);
+  logic ack;
+  bit broadcast_ack;
+  octet_t opcode;
+  status=1;
+  if((!broadcast && !legal_da(address)) || (shared_handoff && !controller_role_active)) return;
+  if(rst_n!==1) begin status=6; return; end
+  if(observed_scl!==1 || sda_in!==1) begin status=3; return; end
+  retry_header(8'hfc,4,broadcast_ack);
+  if(!broadcast_ack) begin status=11; return; end
+  opcode=broadcast?MLANE_BCAST:MLANE_DIRECT;
+  for(int j=7;j>=0;j--) sdr(opcode[j],1);
+  sdr(~^opcode,1);
+  for(int j=7;j>=0;j--) sdr(selector[j],1);
+  sdr(~^selector,1);
+  ack=0;
+  if(!broadcast) header_level({address,1'b0},ack);
+  status=ack===0?0:(ack===1?2:5);
+  if(!status) foreach(bytes_q[i]) begin
+    for(int j=7;j>=0;j--) sdr(bytes_q[i][j],1);
+    sdr(~^bytes_q[i],1);
+  end
+  stop_bus();
+endtask
+
+task automatic reset_hdr_bt_lanes(input bit broadcast,input address_t address,
+                                 output int unsigned status);
+  status=1;
+  if(!broadcast && group_members.exists(address)) return;
+  write_mlane_bytes(broadcast,address,ML_RESET,{},status);
+endtask
+
+task automatic configure_hdr_bt_lanes(input bit broadcast,input address_t addresses[$],
+    input octet_t format,output int unsigned confirmed,status);
+  bit [127:0] seen;
+  ml_formats_t formats;
+  octet_t observed;
+  confirmed=0; status=1;
+  if(!valid_hdr_bt_format(format) || !addresses.size() || (!broadcast && addresses.size()!=1)) return;
+  foreach(addresses[i]) begin
+    if(!legal_da(addresses[i]) || group_members.exists(addresses[i]) || seen[addresses[i]]) return;
+    seen[addresses[i]]=1;
+  end
+  foreach(addresses[i]) begin
+    read_hdr_bt_formats(addresses[i],formats,status);
+    if(status) return;
+    if(!formats[format]) begin status=15; return; end
+    if(!broadcast) begin
+      read_hdr_bt_format(addresses[i],observed,status);
+      if(status) return;
+      // A change of bus coding requires the complete participant list.
+      if(observed[7:3]!=format[7:3]) begin status=15; return; end
+    end
+  end
+  write_mlane_bytes(broadcast,addresses[0],ML_HDR_BT,{format},status);
+  if(status) return;
+  foreach(addresses[i]) begin
+    read_hdr_bt_format(addresses[i],observed,status);
+    if(status) return;
+    if(observed!=format) begin status=16; return; end
+    confirmed++;
+  end
+endtask
+
+task automatic configure_group_hdr_bt_lanes(input address_t group_addr,input octet_t format,
+                                          output int unsigned confirmed,status);
+  bit [127:0] members;
+  confirmed=0; status=1;
+  if(!valid_hdr_bt_format(format) || !group_members.exists(group_addr)) return;
+  members=group_members[group_addr];
+  if(!members) return;
+  for(int i=0;i<128;i++) if(members[i]) begin
+    bit separate;
+    int unsigned assigned_count;
+    ml_formats_t capabilities;
+    octet_t unicast_format;
+    read_group_ml_capability(i[6:0],separate,assigned_count,status);
+    if(status) return;
+    if(!separate || !assigned_count) begin status=15; return; end
+    read_hdr_bt_formats(i[6:0],capabilities,status);
+    if(status) return;
+    read_hdr_bt_format(i[6:0],unicast_format,status);
+    if(status) return;
+    if(!capabilities[format] || unicast_format[7:3]!=format[7:3]) begin status=15; return; end
+  end
+  write_mlane_bytes(0,group_addr,ML_HDR_BT,{format},status);
+  if(status) return;
+  for(int i=0;i<128;i++) if(members[i]) begin
+    ml_group_formats_t configured;
+    int unsigned slot_count;
+    bit group_matches;
+    read_group_ml_report(i[6:0],configured,slot_count,status);
+    if(status) return;
+    foreach(configured[j])
+      if(configured[j].addr==group_addr && configured[j].format==format) group_matches=1;
+    if(!group_matches) begin status=16; return; end
+    confirmed++;
+  end
+endtask
