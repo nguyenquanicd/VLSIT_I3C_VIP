@@ -518,7 +518,7 @@ class i3c_monitor extends uvm_monitor;
         terminate_partial(0,"timeout");
       pkt=i3c_sample::type_id::create("pkt");
       pkt.stamp=$time;
-      pkt.scl=cfg.vif.mon.scl;
+      pkt.scl=cfg.vif.mon.observed_scl;
       pkt.sda_out=cfg.vif.mon.sda_out;
       pkt.sda_oe=cfg.vif.mon.sda_oe;
       pkt.sda_in=cfg.vif.mon.sda_in;
@@ -644,13 +644,13 @@ class i3c_monitor extends uvm_monitor;
     int unsigned transitions;
     bit invalid;
     realtime last_edge;
-    previous_scl=cfg.vif.scl;
+    previous_scl=cfg.vif.observed_scl;
     previous_sda=cfg.vif.sda_in;
     last_edge=$realtime;
     forever begin
       logic scl,sda;
-      @(cfg.vif.scl or cfg.vif.sda_in or negedge cfg.vif.rst_n);
-      scl=cfg.vif.scl; sda=cfg.vif.sda_in;
+      @(cfg.vif.observed_scl or cfg.vif.sda_in or negedge cfg.vif.rst_n);
+      scl=cfg.vif.observed_scl; sda=cfg.vif.sda_in;
       if(cfg.vif.rst_n!==1) begin
         observed_reset_suffix=0; transitions=0; invalid=0;
       end else if(scl!==previous_scl) begin

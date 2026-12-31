@@ -141,3 +141,7 @@ See [Exchange I3C target and group topology with secondary controllers](spec/sec
 ## Controller role negotiation
 
 See [Model I3C controller role requests and GETACCCR offers](spec/controller_role.md). Runtime qualification remains NOT_RUN.
+
+## Shared controller handoff
+
+See [Hand off resolved I3C controller pins and recover through CE3](spec/shared_handoff.md). Runtime qualification remains NOT_RUN.

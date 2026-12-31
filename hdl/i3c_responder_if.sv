@@ -232,8 +232,18 @@ endfunction
   bit ibi_enabled=1,join_enabled=1;
   bit reset_role_request_enabled,role_request_enabled;
   bit role_ready;
+  bit share_with_controller;
+  wire local_controller_drives;
   longint unsigned role_offers_committed;
   logic [7:0] last_role_response;
+
+  function automatic bit retain_controller_address(input bit [6:0] address);
+    if(!share_with_controller || local_controller_drives!==1 ||
+       !controller_capable() || !legal_da(address) || rst_n!==1) return 0;
+    dynamic_addr=address;
+    assigned=1;
+    return 1;
+  endfunction
 
   function automatic bit controller_capable();
     return bcr[7:6]==2'b01;
@@ -886,7 +896,19 @@ endfunction
       wait(rst_n===1);
       seen_reset=reset_pattern_serial;
       fork
-        begin forever serve_one(); end
+        begin
+          forever begin
+            if(share_with_controller) wait(local_controller_drives===0);
+            fork begin
+              fork
+                begin forever serve_one(); end
+                wait(share_with_controller && local_controller_drives!==0);
+              join_any
+              disable fork;
+            end join
+            idle();
+          end
+        end
         wait(rst_n!==1);
         wait(target_reset_enable && reset_pattern_serial!=seen_reset);
       join_any

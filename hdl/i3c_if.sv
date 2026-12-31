@@ -8,6 +8,30 @@ interface i3c_if(input logic clk, rst_n);
   logic sda_out;
   logic sda_oe;
   wire sda_in;
+  // The resolved SCL input is used only by the shared-controller profile.
+  wire scl_bus_in;
+  wire [63:0] local_role_offer;
+  bit shared_handoff,reset_controller_role;
+  bit controller_role_active,scl_drive_enabled,od_pullup_enabled;
+  bit handoff_probe,role_transition;
+  wire observed_scl=shared_handoff?scl_bus_in:scl;
+  wire shared_sda_oe=sda_oe && (scl_drive_enabled || handoff_probe);
+
+  task automatic reset_handoff_role();
+    idle();
+    role_transition=0; handoff_probe=0;
+    controller_role_active=reset_controller_role;
+    scl_drive_enabled=reset_controller_role;
+    od_pullup_enabled=reset_controller_role;
+  endtask
+
+  task automatic configure_shared_controller(input bit initially_active);
+    shared_handoff=1;
+    reset_controller_role=initially_active;
+    reset_handoff_role();
+  endtask
+
+  always @(negedge rst_n) if(shared_handoff) reset_handoff_role();
   modport peer(input scl, sda_out, sda_oe, output sda_in);
   task automatic tick(); @(negedge clk); endtask
   task automatic sample_edge(); @(posedge clk); endtask
@@ -35,8 +59,10 @@ interface i3c_if(input logic clk, rst_n);
   endtask
   clocking mon @(posedge clk);
     default input #1step;
-    input rst_n, scl, sda_out, sda_oe, sda_in;
+    input rst_n, scl, observed_scl, sda_out, sda_oe, sda_in;
   endclocking
-  i3c_checker u_checker (.*);
+  i3c_checker u_checker(.clk(clk),.rst_n(rst_n),.scl(observed_scl),
+    .sda_out(sda_out),.sda_oe(shared_handoff?shared_sda_oe:sda_oe),.sda_in(sda_in));
   `include "i3c_block.svh"
+  `include "i3c_handoff.svh"
 endinterface

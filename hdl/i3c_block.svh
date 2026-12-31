@@ -50,8 +50,9 @@ task automatic start_header(input bit [7:0] h, output bit ack);
   header_level(h,ack_level);
   ack=ack_level===0;
 endtask
-task automatic stop_bus();
-  sda_oe=1; sda_out=0; tick(); scl=1; tick(); sda_oe=0; tick();
+task automatic stop_bus(input bit settle=1);
+  sda_oe=1; sda_out=0; tick(); scl=1; tick(); sda_oe=0;
+  if(settle) tick();
 endtask
 bit [7:0] capabilities[bit[6:0]];
 byte unsigned active_endxfer[bit[6:0]];
@@ -559,12 +560,14 @@ endtask
 
 // A valid STOP commits the protocol offer. A repeated broadcast header cancels it.
 task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_offer,
-    input int unsigned budget,output logic [7:0] response,output int unsigned status);
+    input int unsigned budget,output logic [7:0] response,output int unsigned status,
+    input bit managed_stop=0);
   bit done;
   status=1; response='x;
   if(!legal_da(candidate) || group_members.exists(candidate) || !budget) return;
+  if(shared_handoff && (!controller_role_active || (commit_offer && !managed_stop))) return;
   if(rst_n!==1) begin status=6; return; end
-  if(scl!==1 || sda_in!==1) begin status=3; return; end
+  if(observed_scl!==1 || sda_in!==1) begin status=3; return; end
   fork begin
     fork
       begin
@@ -597,7 +600,7 @@ task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_
               if(!status) status=9;
             end
           end else status=ack===1?2:5;
-          stop_bus();
+          stop_bus(!managed_stop || status!=0);
         end
         done=1;
       end

@@ -13,7 +13,7 @@ Set `group_capacity` before starting a target. Zero selects the existing unicast
 
 Supply the occupied address mask when assigning a group, including active dynamic and static addresses. The controller reserves its known group addresses during DAA and remap. SETNEWDA moves a member in the controller's membership table without changing its groups. RSTDAA clears the target and controller group tables. A Target Reset Pattern clears group membership on targets that lose their dynamic address, and the controller discards its cached table conservatively. Rebuild the cache before further multicast traffic if reset might have changed membership.
 
-This increment models one active controller and shared-write group members. Physical controller-role handoff and group-specific multi-lane formats remain open. See the [MIPI I3C Basic v1.2 public edition](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=82), sections 4.3.4.4, 4.3.7.3.24 and 4.3.7.3.25.
+This increment models one active controller and shared-write group members. Group-specific multi-lane formats remain open. See the [MIPI I3C Basic v1.2 public edition](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=82), sections 4.3.4.4, 4.3.7.3.24 and 4.3.7.3.25.
 
 ~~~systemverilog
 
@@ -67,3 +67,7 @@ See [Track I3C group addressing and target reset on the passive bus](passive_gro
 ## Secondary controller topology
 
 See [Exchange I3C target and group topology with secondary controllers](secondary_topology.md). Runtime qualification remains NOT_RUN.
+
+## Shared controller handoff
+
+See [Hand off resolved I3C controller pins and recover through CE3](shared_handoff.md). Runtime qualification remains NOT_RUN.

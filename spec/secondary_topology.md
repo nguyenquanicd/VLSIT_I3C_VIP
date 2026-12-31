@@ -8,7 +8,7 @@ Call announce_topology with exclusive access to the controller interface. The se
 
 Enable capture_topology on the candidate responder before starting serve. The monitor exposes its own advertised_topology with track_addresses enabled. Call snapshot to read the most recent valid DEFTGTS roster. Call lookup_group to read the corresponding descriptor and member mask. complete returns true after the roster and all listed groups have been captured. A new valid roster begins a new snapshot, and malformed parity or framing leaves the last valid data intact. The passive monitor invalidates known affected entries after observed changes. The responder can invalidate memberships for directed changes it accepts, so rely on a fresh announcement for changes to other targets.
 
-This feature transfers topology metadata. Controller request arbitration, GETACCCR, ownership and pin handoff, and data transfers under the new owner are still open.
+The new controller can import this roster after a shared-pin handoff and use the group cache for subsequent data transfers.
 
 ~~~systemverilog
 
@@ -49,3 +49,7 @@ Runtime qualification remains NOT_RUN.
 ## Controller role negotiation
 
 See [Model I3C controller role requests and GETACCCR offers](controller_role.md). Runtime qualification remains NOT_RUN.
+
+## Shared controller handoff
+
+See [Hand off resolved I3C controller pins and recover through CE3](shared_handoff.md). Runtime qualification remains NOT_RUN.
