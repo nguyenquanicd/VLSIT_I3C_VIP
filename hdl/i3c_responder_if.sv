@@ -59,6 +59,16 @@ endfunction
   bit [6:0] static_addr;
   bit [47:0] pid;
   bit [7:0] bcr,dcr,ccc;
+  bit getstatus_enable,getstatus_format1,status_protocol_error;
+  bit [7:0] status_vendor;
+  bit [1:0] status_activity;
+  bit [3:0] status_pending_irq=1;
+  typedef struct {
+    bit hot;
+    byte unsigned payload[$];
+    int unsigned retries,attempts;
+  } event_request_t;
+  event_request_t event_queue[$];
   bit [6:0] dynamic_addr;
   bit assigned,daa,direct_pending;
   bit reset_ibi_enabled=1,reset_join_enabled=1;
@@ -264,16 +274,18 @@ endfunction
       enter_hdr=0;
       q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
-      if(h==8'hfc) begin daa=0; direct_pending=0; end
+      if(h==8'hfc) begin daa=0; direct_pending=0; getstatus_format1=0; end
       if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
-           !(direct_pending && directed_event_ccc(ccc) && h[0])))) begin
+           !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
+           !(direct_pending && getstatus_enable && getstatus_format1 && !h[0])))) begin
         @(negedge scl);
         // A different target may be first in a directed identity read.
         // Keep the CCC until the next repeated START or a terminating STOP.
-        if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc)) &&
+        if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
+                              (getstatus_enable && getstatus_format1)) &&
            !$isunknown(h)) begin
           forever begin
             @(sda);
@@ -303,7 +315,8 @@ endfunction
                    h[7:1]!=7'h7e && !direct_pending;
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
-        direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc);
+        direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
+                       (getstatus_enable && getstatus_format1);
       end
       fork
         begin
@@ -319,6 +332,12 @@ endfunction
                 8'h8e: r.data.push_back(bcr);
                 8'h8f: r.data.push_back(dcr);
               endcase
+            end else if(getstatus_enable && getstatus_format1 && q.meta==8'h90) begin
+              bit pending_ibi;
+              foreach(event_queue[i]) if(!event_queue[i].hot) pending_ibi=1;
+              r=new(); r.data.push_back(status_vendor);
+              r.data.push_back({status_activity,status_protocol_error,1'b0,
+                                (pending_ibi?status_pending_irq:4'h0)});
             end else if(enable_hdr && q.meta==8'he0) begin
               r=new(); r.data.push_back(1);
             end else if(enable_hdr && q.meta==8'h92 && defining_byte=='hf7) begin
@@ -340,8 +359,12 @@ endfunction
             end
           end else forever begin
             read_byte(v); @(posedge scl);
-            if($isunknown(v) || sda!==~^v) q.code=2;
+            if($isunknown(v) || sda!==~^v) begin
+              q.code=2;
+              if(getstatus_enable && assigned) status_protocol_error=1;
+            end
             q.data.push_back(v);
+            if(h==8'hfc && q.data.size()>1) getstatus_format1=0;
             if(enable_hdr && h==8'hfc && q.data.size()==2) defining_byte=v;
             if(enable_hdr && ((q.meta==8'h92 && q.data.size()==1) ||
                (h==8'hfc && ccc=='h12 && q.data.size()==3)) && !q.code) begin
@@ -358,6 +381,7 @@ endfunction
             end
             if(h==8'hfc && q.data.size()==1 && !q.code && !$isunknown(v)) begin
               ccc=v; direct_pending=v[7];
+              getstatus_format1=v==8'h90;
               if(enable_hdr && v==8'h20 && !q.code) begin
                 @(negedge scl); enter_hdr=1; break;
               end
@@ -377,6 +401,8 @@ endfunction
       disable fork;
       sda_oe=0;
       if(private_regs) finish_private(q);
+      if(getstatus_enable && getstatus_format1 && !q.write && q.meta==8'h90 &&
+         q.count==2 && !q.code) status_protocol_error=0;
       if(q.write && !enter_hdr && ((h==8'hfc && q.data.size() && q.data[0] inside {8'h00,8'h01}) ||
               (h!=8'hfc && directed_event_ccc(q.meta[7:0])))) begin
         int mask_index;
@@ -415,12 +441,6 @@ endfunction
   endtask
 
   // Single owner for normal target traffic and queued target requests.
-  typedef struct {
-    bit hot;
-    byte unsigned payload[$];
-    int unsigned retries,attempts;
-  } event_request_t;
-  event_request_t event_queue[$];
   bit event_busy;
   int unsigned free_ticks=3,event_budget=0;
   longint unsigned event_timeouts;
@@ -544,6 +564,7 @@ endfunction
       disable fork;
       idle();
       daa=0; assigned=0; dynamic_addr=0; event_queue.delete();
+      getstatus_format1=0; status_protocol_error=0;
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       register_pointer=0;
       arbitration_losses=0; event_nacks=0; accepted_events=0; event_timeouts=0;

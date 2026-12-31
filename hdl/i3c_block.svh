@@ -172,6 +172,40 @@ task automatic ccc_identity(input bit [6:0] dest,
   status=$isunknown(identity)?4:0;
 endtask
 
+// Direct GETSTATUS Format 1 uses a two-octet, MSB-first response.
+task automatic get_status(input bit [6:0] dest,
+    output logic [15:0] status_word,output int unsigned status);
+  logic ack_level,tbit;
+  logic [15:0] received;
+  bit [7:0] command=8'h90;
+  status_word='x; status=1;
+  if(!legal_da(dest)) return;
+  if(sda_in!==1 || scl!==1) begin status=3; return; end
+  header_level(8'hfc,ack_level);
+  if(ack_level===0) begin
+    for(int k=7;k>=0;k--) sdr(command[k],1);
+    sdr(~^command,1);
+    header_level({dest,1'b1},ack_level);
+  end
+  if(ack_level!==0) begin
+    status=ack_level===1?2:5;
+    stop_bus(); return;
+  end
+  for(int i=1;i>=0;i--) begin
+    for(int k=7;k>=0;k--) begin
+      tick(); scl=1; tick(); received[i*8+k]=sda_in; scl=0;
+    end
+    tick(); scl=1; tick(); tbit=sda_in;
+    if(i==0 || tbit!==1) begin sda_out=0; sda_oe=1; tick(); end
+    scl=0;
+    if(tbit!==(i!=0)) begin status=4; stop_bus(); return; end
+  end
+  stop_bus();
+  if($isunknown(received)) begin status=4; return; end
+  status_word=received;
+  status=0;
+endtask
+
 task automatic set_dynamic(input bit from_static,input bit [6:0] dest,new_addr,
     input bit [127:0] occupied,output int unsigned status);
   bit [7:0] payload[$];

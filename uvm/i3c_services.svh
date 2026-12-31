@@ -489,6 +489,39 @@ class i3c_ccc_identity_cmd extends i3c_service_item;
 endclass
 typedef i3c_service_seq #(i3c_ccc_identity_cmd) i3c_ccc_identity_seq;
 
+class i3c_get_status_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_get_status_cmd)
+  bit [6:0] p_dest; // input
+  logic [15:0] p_status_word; // output
+  int unsigned p_status; // output
+  function new(string name="i3c_get_status_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_get_status_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_dest=src.p_dest;
+    p_status_word=src.p_status_word;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_get_status_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_dest!==other.p_dest) return 0;
+    if(p_status_word!==other.p_status_word) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.get_status(p_dest,
+      p_status_word,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_get_status_cmd) i3c_get_status_seq;
+
 class i3c_set_dynamic_cmd extends i3c_service_item;
   `uvm_object_utils(i3c_set_dynamic_cmd)
   bit p_from_static; // input

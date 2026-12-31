@@ -113,3 +113,7 @@ See [Control queued I3C interrupt and Hot Join events with ENEC and DISEC](spec/
 ## SDR target NACK continuation
 
 See [Continue I3C SDR lists after a private address NACK](spec/sdr_nack.md). Runtime qualification remains NOT_RUN.
+
+## GETSTATUS Format 1
+
+See [Implement direct I3C GETSTATUS Format 1 on controller and target](spec/get_status.md). Runtime qualification remains NOT_RUN.

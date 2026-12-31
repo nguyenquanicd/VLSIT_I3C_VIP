@@ -82,3 +82,7 @@ See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
 ## Shared register target
 
 See [private SDR and mapped HDR-DDR registers](shared_registers.md) for cross-mode transfers, byte order and write protection.
+
+## GETSTATUS Format 1
+
+See [Implement direct I3C GETSTATUS Format 1 on controller and target](get_status.md). Runtime qualification remains NOT_RUN.

@@ -20,3 +20,7 @@ The responder retains these three CCCs while other targets are selected and clea
 
 
 Runtime qualification remains NOT_RUN.
+
+## GETSTATUS Format 1
+
+See [Implement direct I3C GETSTATUS Format 1 on controller and target](get_status.md). Runtime qualification remains NOT_RUN.

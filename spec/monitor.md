@@ -51,3 +51,7 @@ See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
 ## Passive inventory
 
 See [Track dynamic addresses and identity confirmation from passive I3C traffic](passive_inventory.md). Runtime qualification remains NOT_RUN.
+
+## GETSTATUS Format 1
+
+See [Implement direct I3C GETSTATUS Format 1 on controller and target](get_status.md). Runtime qualification remains NOT_RUN.

@@ -50,3 +50,7 @@ See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded a
 ## Target event control
 
 See [Control queued I3C interrupt and Hot Join events with ENEC and DISEC](event_control.md). Runtime qualification remains NOT_RUN.
+
+## GETSTATUS Format 1
+
+See [Implement direct I3C GETSTATUS Format 1 on controller and target](get_status.md). Runtime qualification remains NOT_RUN.
