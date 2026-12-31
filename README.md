@@ -96,3 +96,7 @@ See the [property inventory](spec/pin_checks.md) for strict_pins configuration, 
 ## Shared register target
 
 See [private SDR and mapped HDR-DDR registers](spec/shared_registers.md) for cross-mode transfers, byte order and write protection.
+
+## Controller pointer transfers
+
+See [controller API and sequence](spec/pointer_controller.md) for pointer byte order, write handling and repeated START reads.

@@ -89,3 +89,7 @@ See [address remapping](spec/remap.md) for SETNEWDA permutations, temporary slot
 ## Shared register target
 
 See [private SDR and mapped HDR-DDR registers](spec/shared_registers.md) for cross-mode transfers, byte order and write protection.
+
+## Controller pointer transfers
+
+See [controller API and sequence](spec/pointer_controller.md) for pointer byte order, write handling and repeated START reads.

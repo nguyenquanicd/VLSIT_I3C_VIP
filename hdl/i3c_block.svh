@@ -555,7 +555,9 @@ endtask
 
 // A broadcast arbitration header protects both private SDR directions.
 // No private payload is issued until the controller has won the bus.
-task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
+task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
+    input int unsigned pointer_bytes,input bit lsb_first,output int unsigned pointer_sent,
+    input bit [6:0] dest,input bit rd,
     input logic [7:0] outgoing[$],input int unsigned read_count,
     input bit [127:0] allowed,with_data,input bit allow_join,
     input int unsigned max_bytes,attempts,budget,
@@ -563,12 +565,17 @@ task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
     output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
     output int unsigned transferred,status);
   bit done;
+  pointer_sent=0;
   incoming.delete(); event_headers.delete(); event_bytes.delete();
   event_lengths.delete(); event_codes.delete(); loss_bits.delete();
   transferred=0; status=1;
   if(!attempts || !budget || !legal_da(dest) ||
      (rd && (!read_count || outgoing.size())) ||
      (!rd && (read_count || !outgoing.size()))) return;
+  if(use_pointer) begin
+    if(!pointer_bytes || pointer_bytes>4 || offset>=(64'd1<<(8*pointer_bytes))) return;
+    if((rd?read_count:outgoing.size())>(64'd1<<(8*pointer_bytes))-offset) return;
+  end
   foreach(outgoing[i]) if($isunknown(outgoing[i])) return;
   status=7;
   fork begin
@@ -589,7 +596,17 @@ task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
           end
           tick(); scl=1; tick(); ack=sda_in===0; scl=0;
           if(!ack) begin stop_bus(); status=2; break; end
-          start_header({dest,rd},ack);
+          start_header({dest,rd && !use_pointer},ack);
+          if(!ack) begin stop_bus(); status=2; break; end
+          if(use_pointer) begin
+            for(int j=0;j<pointer_bytes;j++) begin
+              bit [7:0] octet;
+              octet=offset>>(8*(lsb_first?j:pointer_bytes-1-j));
+              for(int k=7;k>=0;k--) sdr(octet[k],1);
+              sdr(~^octet,1); pointer_sent++;
+            end
+            if(rd) start_header({dest,1'b1},ack);
+          end
           if(!ack) begin stop_bus(); status=2; break; end
           status=0;
           if(rd) begin
@@ -624,6 +641,33 @@ task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
     disable fork;
   end join
   if(!done) begin idle(); status=rst_n===1?3:6; end
+endtask
+
+task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
+    input logic [7:0] outgoing[$],input int unsigned read_count,
+    input bit [127:0] allowed,with_data,input bit allow_join,
+    input int unsigned max_bytes,attempts,budget,
+    output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
+    output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
+    output int unsigned transferred,status);
+  int unsigned unused;
+  sdr_window(0,0,0,0,unused,dest,rd,outgoing,read_count,allowed,with_data,
+             allow_join,max_bytes,attempts,budget,incoming,event_headers,event_bytes,
+             event_lengths,event_codes,loss_bits,transferred,status);
+endtask
+
+task automatic register_sdr(input bit [6:0] dest,input bit rd,input longint unsigned offset,
+    input int unsigned pointer_bytes,input bit lsb_first,
+    input logic [7:0] outgoing[$],input int unsigned read_count,
+    input bit [127:0] allowed,with_data,input bit allow_join,
+    input int unsigned max_bytes,attempts,budget,
+    output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
+    output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
+    output int unsigned pointer_sent,transferred,status);
+  sdr_window(1,offset,pointer_bytes,lsb_first,pointer_sent,dest,rd,outgoing,
+             read_count,allowed,with_data,allow_join,max_bytes,attempts,budget,
+             incoming,event_headers,event_bytes,event_lengths,event_codes,
+             loss_bits,transferred,status);
 endtask
 
 

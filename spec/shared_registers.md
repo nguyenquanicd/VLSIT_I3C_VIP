@@ -38,3 +38,7 @@ Mapped reads offer the configured number of words. Match fixed-length controller
 Mapped commands and private SDR reads bypass reply queues. Unmapped HDR commands and application-defined direct CCC reads retain the existing policy. Configure the target before starting traffic. Reassigning the dynamic address retains the byte store. Reset clears assignment and pointer, discards unfinished work and keeps committed bytes. register_reads and register_writes count transferred read bytes and committed write bytes. rejected_writes counts rejected segments at the storage update stage, excluding preamble NACKs.
 
 These are application stimulus policies. Runtime qualification remains NOT_RUN.
+
+## Controller pointer transfers
+
+See [controller API and sequence](pointer_controller.md) for pointer byte order, write handling and repeated START reads.
