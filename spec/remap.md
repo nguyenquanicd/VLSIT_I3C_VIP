@@ -57,3 +57,7 @@ Pass a completed discovery sequence and reserve addresses 30h through 37h as pos
 ~~~
 
 Runtime qualification remains deferred.
+
+## Passive inventory
+
+See [Track dynamic addresses and identity confirmation from passive I3C traffic](passive_inventory.md). Runtime qualification remains NOT_RUN.

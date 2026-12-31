@@ -24,6 +24,10 @@ class i3c_transfer extends uvm_sequence_item;
   bit ten_bit;
   int unsigned segment;
   string reason;
+  bit identity_confirmed,address_conflict;
+  logic [63:0] target_identity;
+  logic [7:0] observed_ccc;
+  logic [6:0] assigned_address;
   `uvm_object_utils(i3c_transfer)
   virtual function void do_copy(uvm_object rhs);
     i3c_transfer source;
@@ -37,6 +41,9 @@ class i3c_transfer extends uvm_sequence_item;
     aborted_by_reset=source.aborted_by_reset;
     malformed=source.malformed;
     start_cycle=source.start_cycle;
+    target_identity=source.target_identity; identity_confirmed=source.identity_confirmed;
+    observed_ccc=source.observed_ccc; assigned_address=source.assigned_address;
+    address_conflict=source.address_conflict;
     words=source.words;
     hdr=source.hdr;
     command=source.command;
@@ -61,6 +68,9 @@ class i3c_transfer extends uvm_sequence_item;
   virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
     i3c_transfer other;
     if(!$cast(other,rhs) || other==null) return 0;
+    if(target_identity!==other.target_identity || identity_confirmed!=other.identity_confirmed ||
+       observed_ccc!==other.observed_ccc || assigned_address!==other.assigned_address ||
+       address_conflict!=other.address_conflict) return 0;
     if(words!==other.words) return 0;
     if(hdr!==other.hdr) return 0;
     if(command!==other.command) return 0;
@@ -155,6 +165,124 @@ class i3c_monitor extends uvm_monitor;
   int unsigned outstanding;
   longint unsigned cycle_count;
   protected transfer_t active_items[$];
+  typedef bit [6:0] da_t;
+  typedef struct packed {
+    logic [63:0] identity;
+    bit confirmed,conflict;
+  } binding_t;
+  protected binding_t bindings[da_t];
+  protected logic [63:0] readback[da_t];
+  protected bit [2:0] parts[da_t];
+  protected logic [7:0] pending_ccc;
+  function bit lookup_dynamic(input da_t address,output logic [63:0] identity,
+                              output bit confirmed);
+    identity='x; confirmed=0;
+    if(!bindings.exists(address)) return 0;
+    identity=bindings[address].identity;
+    confirmed=bindings[address].confirmed && !bindings[address].conflict;
+    return 1;
+  endfunction
+  function void clear_inventory();
+    bindings.delete(); readback.delete(); parts.delete(); pending_ccc='x;
+  endfunction
+  function bit legal_dynamic(da_t addr);
+    return addr>=8 && addr<120 && !(addr inside {7'h3e,7'h5e,7'h6e,7'h76});
+  endfunction
+  function void forget_address(da_t addr);
+    bindings.delete(addr); readback.delete(addr); parts.delete(addr);
+  endfunction
+  function void bind_target(da_t addr,binding_t entry,transfer_t item);
+    if(!$isunknown(entry.identity)) foreach(bindings[k]) begin
+      if(k!=addr && bindings[k].identity===entry.identity) begin
+        entry.conflict=1; bindings[k].conflict=1;
+      end
+    end
+    bindings[addr]=entry;
+    item.address_conflict=entry.conflict;
+    item.target_identity=entry.identity;
+    item.identity_confirmed=entry.confirmed && !entry.conflict;
+  endfunction
+  function void track_segment(transfer_t item);
+    logic [7:0] cmd;
+    da_t addr,dest;
+    binding_t entry;
+    cmd=pending_ccc; pending_ccc='x;
+    if(item.hdr || item.aborted_by_reset || $isunknown(item.header)) return;
+    addr=item.header[7:1];
+    if(item.header==8'hfc) begin
+      if(item.malformed || item.header_ack!==1 || !item.words.size() ||
+         !item.ninth.size() || $isunknown(item.words[0][7:0]) ||
+         item.ninth[0]!==~^item.words[0][7:0]) return;
+      item.observed_ccc=item.words[0][7:0];
+      if(item.words.size()!=1) return;
+      if(item.observed_ccc==8'h06) clear_inventory();
+      else if(item.repeated_end && (item.observed_ccc[7] || item.observed_ccc==7))
+        pending_ccc=item.observed_ccc;
+      return;
+    end
+    if(!item.restarted) cmd='x;
+    item.observed_ccc=cmd;
+    if(item.header==8'hfd && cmd===8'h07) begin
+      if(item.malformed || item.header_ack!==1 || item.words.size()!=9 ||
+         item.ninth.size()!=1 || item.ninth[0]!==0 || (^item.words[8][7:0])!==1) return;
+      dest=item.words[8][7:1];
+      if(!legal_dynamic(dest)) return;
+      for(int j=0;j<8;j++) entry.identity[63-8*j-:8]=item.words[j][7:0];
+      if($isunknown(entry.identity)) return;
+      entry.confirmed=1; entry.conflict=bindings.exists(dest);
+      forget_address(dest); item.assigned_address=dest;
+      bind_target(dest,entry,item);
+      if(item.repeated_end) pending_ccc=7;
+      return;
+    end
+    if(item.header_ack!==1 || !(addr inside {[8:119]})) return;
+    if(bindings.exists(addr)) begin
+      item.target_identity=bindings[addr].identity;
+      item.address_conflict=bindings[addr].conflict;
+      item.identity_confirmed=bindings[addr].confirmed && !item.address_conflict;
+    end
+    if(cmd inside {8'h87,8'h88} && !item.read_en) begin
+      if(item.malformed || item.words.size()!=1 || item.ninth.size()!=1 ||
+         $isunknown(item.words[0][7:0]) || item.words[0][0]!==0 ||
+         item.ninth[0]!==~^item.words[0][7:0]) return;
+      dest=item.words[0][7:1];
+      if(!legal_dynamic(dest)) return;
+      entry.identity='x; entry.confirmed=0; entry.conflict=0;
+      if(cmd==8'h88) begin
+        if(bindings.exists(addr)) begin
+          entry.identity=bindings[addr].identity;
+          entry.conflict=bindings[addr].conflict;
+        end
+        forget_address(addr);
+      end
+      entry.conflict|=bindings.exists(dest); forget_address(dest);
+      item.assigned_address=dest;
+      bind_target(dest,entry,item);
+    end else if(cmd inside {8'h8d,8'h8e,8'h8f} && item.read_en && legal_dynamic(addr)) begin
+      int n;
+      n=(cmd==8'h8d) ? 6 : 1;
+      if(cmd==8'h8d) begin parts.delete(addr); readback.delete(addr); end
+      if(item.malformed || item.words.size()!=n || item.ninth.size()!=n) return;
+      foreach(item.words[i])
+        if($isunknown(item.words[i][7:0]) || item.ninth[i]!==(i+1<n)) return;
+      if(!parts.exists(addr)) begin parts[addr]=0; readback[addr]='x; end
+      case(cmd)
+        8'h8d: for(int j=0;j<6;j++) readback[addr][63-8*j-:8]=item.words[j][7:0];
+        8'h8e: readback[addr][15:8]=item.words[0][7:0];
+        8'h8f: readback[addr][7:0]=item.words[0][7:0];
+      endcase
+      parts[addr][cmd-8'h8d]=1;
+      if(&parts[addr]) begin
+        entry.identity=readback[addr]; entry.confirmed=1;
+        entry.conflict=0;
+        if(bindings.exists(addr))
+          entry.conflict=bindings[addr].conflict ||
+            (!$isunknown(bindings[addr].identity) && bindings[addr].identity!==entry.identity);
+        bind_target(addr,entry,item);
+        parts.delete(addr); readback.delete(addr);
+      end
+    end
+  endfunction
   protected uvm_phase current_phase;
   function transfer_t begin_transfer(string label);
     transfer_t item;
@@ -176,6 +304,7 @@ class i3c_monitor extends uvm_monitor;
     item.finished=$time; outstanding=active_items.size();
     if(item.aborted_by_reset) item.reason="reset";
     else if(item.malformed && !item.reason.len()) item.reason="framing";
+    if(cfg.track_addresses) track_segment(item);
     internal_ap.write(item);
     post_observe(item);
     if(cfg.trace_en) `uvm_info("OBSERVED",item.convert2string(),UVM_MEDIUM)
@@ -235,6 +364,7 @@ class i3c_monitor extends uvm_monitor;
   logic [19:0] symbol;
   int symbol_bits,exit_drops;
   function void flush_decoder();
+    clear_inventory();
     entering_hdr=0; ddr_mode=0; symbol_bits=0; exit_drops=0;
     in_daa=0; identity_bits=0; frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction

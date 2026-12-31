@@ -61,3 +61,7 @@ See [private SDR and mapped HDR-DDR registers](shared_registers.md) for cross-mo
 ## Controller pointer transfers
 
 See [controller API and sequence](pointer_controller.md) for pointer byte order, write handling and repeated START reads.
+
+## Passive inventory
+
+See [Track dynamic addresses and identity confirmation from passive I3C traffic](passive_inventory.md). Runtime qualification remains NOT_RUN.

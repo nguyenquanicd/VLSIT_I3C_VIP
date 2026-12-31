@@ -36,3 +36,7 @@ See [Hot-Join and discovery](join_discovery.md) for event arbitration, bounded a
 ## Dynamic address changes
 
 See [address remapping](remap.md) for SETNEWDA permutations, temporary slots and identity confirmation after each move.
+
+## Passive inventory
+
+See [Track dynamic addresses and identity confirmation from passive I3C traffic](passive_inventory.md). Runtime qualification remains NOT_RUN.

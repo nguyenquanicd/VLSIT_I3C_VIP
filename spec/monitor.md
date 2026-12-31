@@ -47,3 +47,7 @@ The HDR-DDR monitor accumulates CRC5 over the command and payload, checks word p
 ## Controller arbitration
 
 See [private SDR transfers with pending IBI or Hot-Join](arbitration.md).
+
+## Passive inventory
+
+See [Track dynamic addresses and identity confirmation from passive I3C traffic](passive_inventory.md). Runtime qualification remains NOT_RUN.
