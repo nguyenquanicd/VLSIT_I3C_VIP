@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+`include "i3c_topology.svh"
 interface i3c_if(input logic clk, rst_n);
   timeunit 1ns; timeprecision 1ps;
+  import i3c_topology_pkg::*;
   // Only the active agent calls idle and transfer. Wire inputs to external pins.
   logic scl;
   logic sda_out;

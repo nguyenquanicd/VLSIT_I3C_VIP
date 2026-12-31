@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+package i3c_topology_pkg;
+  timeunit 1ns; timeprecision 1ps;
+
+  localparam logic [7:0] DEFTGTS=8'h08, DEFGRPA=8'h2b;
+  typedef bit [6:0] address_t;
+  typedef bit [7:0] octet_t;
+  typedef octet_t payload_t[$];
+
+  typedef struct packed {
+    address_t dynamic_addr;
+    octet_t dcr,bcr;
+    address_t static_addr;
+  } device_t;
+  typedef device_t device_list_t[$];
+
+  typedef struct packed {
+    address_t addr;
+    octet_t descriptor;
+    bit [127:0] members;
+  } group_t;
+  typedef group_t group_list_t[$];
+
+  function automatic bit valid_dynamic(address_t address);
+    return address inside {[8:119]} && !(address inside {7'h3e,7'h5e,7'h6e,7'h76});
+  endfunction
+
+  class topology;
+    protected device_list_t devices;
+    protected group_t groups[address_t];
+    protected bit [127:0] target_addresses,group_addresses;
+
+    function void clear();
+      devices.delete(); groups.delete();
+      target_addresses='0; group_addresses='0;
+    endfunction
+
+    function bit snapshot(output device_list_t result);
+      result=devices;
+      return devices.size()!=0;
+    endfunction
+
+    function bit lookup_group(input address_t addr,output group_t result);
+      result='0;
+      if(!groups.exists(addr)) return 0;
+      result=groups[addr];
+      return 1;
+    endfunction
+
+    function bit accept_targets(input payload_t bytes);
+      device_list_t candidate;
+      bit [127:0] active_addresses,static_addresses,legacy_addresses,targets,advertised_groups;
+      bit secondary_present;
+      if(!bytes.size() || bytes[0]<2 || bytes.size()!=1+4*int'(bytes[0])) return 0;
+      for(int i=0;i<int'(bytes[0]);i++) begin
+        device_t entry;
+        int offset;
+        offset=1+4*i;
+        entry='{bytes[offset][7:1],bytes[offset+1],bytes[offset+2],bytes[offset+3][7:1]};
+        if(bytes[offset][0]) return 0;
+        if(entry.dynamic_addr) begin
+          if(!valid_dynamic(entry.dynamic_addr) || active_addresses[entry.dynamic_addr]) return 0;
+          active_addresses[entry.dynamic_addr]=1;
+        end
+        if(i==0) begin
+          if(entry.dcr==8'hff || !entry.dynamic_addr || bytes[offset+3]!=8'hfc) return 0;
+        end else if(entry.dcr==8'hff && entry.dynamic_addr) begin
+          advertised_groups[entry.dynamic_addr]=1;
+        end else begin
+          if(bytes[offset+3][0]) return 0;
+          if(entry.static_addr) begin
+            if(!(entry.static_addr inside {[8:119]}) || static_addresses[entry.static_addr]) return 0;
+            static_addresses[entry.static_addr]=1;
+          end
+          if(entry.dynamic_addr) begin
+            targets[entry.dynamic_addr]=1;
+            if(entry.bcr[7:6]==2'b01) secondary_present=1;
+          end else begin
+            if(!entry.static_addr || entry.bcr!=0) return 0;
+            legacy_addresses[entry.static_addr]=1;
+          end
+        end
+        candidate.push_back(entry);
+      end
+      if(!secondary_present || (active_addresses & legacy_addresses) ||
+         (advertised_groups & static_addresses)) return 0;
+      clear();
+      devices=candidate; target_addresses=targets; group_addresses=advertised_groups;
+      return 1;
+    endfunction
+
+    function bit accept_group(input payload_t bytes);
+      group_t entry;
+      if(bytes.size()<3 || bytes[0][0] || bytes.size()!=3+int'(bytes[2])) return 0;
+      entry='0;
+      entry.addr=bytes[0][7:1];
+      entry.descriptor=bytes[1];
+      if(!group_addresses[entry.addr]) return 0;
+      for(int i=3;i<bytes.size();i++) begin
+        address_t addr;
+        addr=bytes[i][7:1];
+        if(bytes[i][0] || !target_addresses[addr] || entry.members[addr]) return 0;
+        entry.members[addr]=1;
+      end
+      groups[entry.addr]=entry;
+      return 1;
+    endfunction
+
+    // An existing group can receive a new DEFGRPA without a new DEFTGTS.
+    function void membership_added(input address_t addr);
+      if(group_addresses[addr]) groups.delete(addr);
+      else clear();
+    endfunction
+
+    function void membership_reset(input address_t addr);
+      if(group_addresses[addr]) clear();
+      else foreach(groups[g])
+        if(groups[g].members[addr]) groups.delete(g);
+    endfunction
+
+    function bit complete();
+      return devices.size()!=0 && groups.num()==$countones(group_addresses);
+    endfunction
+  endclass
+endpackage

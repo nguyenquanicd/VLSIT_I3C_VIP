@@ -629,6 +629,70 @@ task automatic assign_group_address(input bit [6:0] group_addr,input bit [6:0] t
   if(!done || rst_n!==1) begin idle(); completed=0; status=6; end
 endtask
 
+// Validate the entire announcement before driving any frame on the bus.
+task automatic announce_topology(input device_list_t devices,input group_list_t groups,
+    output int unsigned completed,status,input bit group_updates_only=0);
+  typedef struct { octet_t opcode; payload_t data; } frame_t;
+  frame_t frames[$];
+  frame_t frame;
+  topology candidate;
+  bit [127:0] sent_groups;
+  bit ack,done;
+  completed=0; status=1;
+  if(devices.size()>255 || (group_updates_only && !groups.size())) return;
+  candidate=new();
+  frame.data.push_back(octet_t'(devices.size()));
+  foreach(devices[i]) begin
+    frame.data.push_back({devices[i].dynamic_addr,1'b0});
+    frame.data.push_back(devices[i].dcr);
+    frame.data.push_back(devices[i].bcr);
+    frame.data.push_back({devices[i].static_addr,1'b0});
+  end
+  if(!candidate.accept_targets(frame.data)) return;
+  frame.opcode=DEFTGTS;
+  if(!group_updates_only) frames.push_back(frame);
+  foreach(groups[i]) begin
+    frame.opcode=DEFGRPA;
+    if(sent_groups[groups[i].addr]) return;
+    sent_groups[groups[i].addr]=1;
+    frame.data.delete();
+    frame.data.push_back({groups[i].addr,1'b0});
+    frame.data.push_back(groups[i].descriptor);
+    frame.data.push_back(octet_t'($countones(groups[i].members)));
+    for(int j=0;j<128;j++) if(groups[i].members[j]) frame.data.push_back({j[6:0],1'b0});
+    if(!candidate.accept_group(frame.data)) return;
+    frames.push_back(frame);
+  end
+  if(!group_updates_only && !candidate.complete()) return;
+  if(rst_n!==1) begin status=6; return; end
+  if(scl!==1 || sda_in!==1) begin status=3; return; end
+  fork begin
+    fork
+      begin
+        status=0;
+        foreach(frames[i]) begin
+          octet_t opcode;
+          opcode=frames[i].opcode;
+          retry_header(8'hfc,4,ack);
+          if(!ack) begin status=2; break; end
+          for(int j=7;j>=0;j--) sdr(opcode[j],1);
+          sdr(~^opcode,1);
+          foreach(frames[i].data[k]) begin
+            for(int j=7;j>=0;j--) sdr(frames[i].data[k][j],1);
+            sdr(~^frames[i].data[k],1);
+          end
+          stop_bus();
+          completed++;
+        end
+        done=1;
+      end
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done || rst_n!==1) begin idle(); status=6; completed=0; end
+endtask
+
 task automatic reset_group_addresses(input bit broadcast,input bit [6:0] address,
                                      output int unsigned status);
   bit ack;

@@ -133,3 +133,7 @@ See [Implement I3C group addressing and multicast writes](spec/group_addressing.
 ## Passive group and reset inventory
 
 See [Track I3C group addressing and target reset on the passive bus](spec/passive_group_reset.md). Runtime qualification remains NOT_RUN.
+
+## Secondary controller topology
+
+See [Exchange I3C target and group topology with secondary controllers](spec/secondary_topology.md). Runtime qualification remains NOT_RUN.

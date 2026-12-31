@@ -218,6 +218,7 @@ class i3c_monitor extends uvm_monitor;
   protected binding_t bindings[da_t];
   protected logic [63:0] readback[da_t];
   protected bit [2:0] parts[da_t];
+  i3c_topology_pkg::topology advertised_topology=new();
   protected logic [7:0] pending_ccc,pending_defining;
   protected bit [127:0] groups[da_t];
   protected logic [7:0] reset_by_address[da_t];
@@ -252,6 +253,7 @@ class i3c_monitor extends uvm_monitor;
   endfunction
 
   function void clear_inventory();
+    advertised_topology.clear();
     bindings.delete(); readback.delete(); parts.delete(); groups.delete();
     pending_ccc='x; pending_defining='x;
     clear_reset_selection();
@@ -291,6 +293,21 @@ class i3c_monitor extends uvm_monitor;
          !item.ninth.size() || $isunknown(item.words[0][7:0]) ||
          item.ninth[0]!==~^item.words[0][7:0]) return;
       item.observed_ccc=item.words[0][7:0];
+      if(item.observed_ccc inside {i3c_topology_pkg::DEFTGTS,i3c_topology_pkg::DEFGRPA}) begin
+        i3c_topology_pkg::payload_t bytes;
+        bit accepted;
+        if(item.ninth.size()!=item.words.size()) return;
+        foreach(item.words[i]) begin
+          if($isunknown(item.words[i][7:0]) || item.ninth[i]!==~^item.words[i][7:0]) begin
+            item.malformed=1; item.reason="Topology CCC parity"; return;
+          end
+          if(i) bytes.push_back(item.words[i][7:0]);
+        end
+        accepted=item.observed_ccc==i3c_topology_pkg::DEFTGTS ?
+          advertised_topology.accept_targets(bytes) : advertised_topology.accept_group(bytes);
+        if(!accepted) begin item.malformed=1; item.reason="Invalid topology announcement"; end
+        return;
+      end
       if(item.observed_ccc inside {8'h2a,8'h9a}) begin
         if(item.words.size()!=2 || item.ninth.size()!=2 ||
            $isunknown(item.words[1][7:0]) ||
@@ -305,7 +322,11 @@ class i3c_monitor extends uvm_monitor;
       end
       if(item.words.size()!=1) return;
       if(item.observed_ccc==8'h06) clear_inventory();
-      else if(item.observed_ccc==8'h2c) groups.delete();
+      else if(item.observed_ccc inside {8'h07,8'h2c}) begin
+        advertised_topology.clear();
+        if(item.observed_ccc==8'h07 && item.repeated_end) pending_ccc=7;
+        if(item.observed_ccc==8'h2c) groups.delete();
+      end
       else if(item.repeated_end && (item.observed_ccc[7] || item.observed_ccc==7))
         pending_ccc=item.observed_ccc;
       return;
@@ -345,10 +366,12 @@ class i3c_monitor extends uvm_monitor;
           dest=item.words[0][7:1];
           if(legal_dynamic(dest) && dest!=addr && !bindings.exists(dest)) begin
             groups[dest][addr]=1;
+            advertised_topology.membership_added(dest);
             item.assigned_group=dest;
           end else item.address_conflict=1;
         end
         8'h9c: if(!item.words.size()) begin
+          advertised_topology.membership_reset(addr);
           if(item.group_addressed) groups.delete(addr);
           else forget_group_member(addr);
         end
@@ -367,6 +390,7 @@ class i3c_monitor extends uvm_monitor;
          item.ninth[0]!==~^item.words[0][7:0]) return;
       dest=item.words[0][7:1];
       if(!legal_dynamic(dest)) return;
+      advertised_topology.clear();
       entry.identity='x; entry.confirmed=0; entry.conflict=0;
       if(cmd==8'h88) begin
         if(bindings.exists(addr)) begin
@@ -583,6 +607,7 @@ class i3c_monitor extends uvm_monitor;
     end
     item=begin_transfer("target_reset");
     item.target_reset_pattern=1;
+    advertised_topology.clear();
     item.started=observed_reset_started;
     foreach(bindings[a]) visible[a]=1;
     foreach(groups[g]) visible|=groups[g];

@@ -28,6 +28,25 @@ interface i3c_responder_if  (
 );
   timeunit 1ns; timeprecision 1ps;
   import i3c_responder_pkg::*;
+  import i3c_topology_pkg::*;
+  bit capture_topology;
+  topology advertised_topology=new();
+
+  function automatic void receive_topology(input packet q);
+    payload_t bytes;
+    if(!q.data.size() || $isunknown(q.data[0][7:0])) return;
+    if(!q.code && q.data.size()==1 && q.data[0] inside {8'h06,8'h07,8'h2c})
+      advertised_topology.clear();
+    if(!(q.data[0] inside {DEFTGTS,DEFGRPA})) return;
+    q.meta=q.data[0];
+    if(q.code) return;
+    foreach(q.data[i]) if(i) bytes.push_back(q.data[i][7:0]);
+    case(q.meta[7:0])
+      DEFTGTS: if(!advertised_topology.accept_targets(bytes)) q.code=2;
+      DEFGRPA: if(!advertised_topology.accept_group(bytes)) q.code=2;
+      default: ;
+    endcase
+  endfunction
   mailbox #(packet) requests=new();
   mailbox #(packet) replies=new();
   bit blocking_reply=0;
@@ -612,6 +631,16 @@ endfunction
           q.meta=8'h2c;
         end
       end
+      if(capture_topology && q.write && !enter_hdr) begin
+        if(h==8'hfc) receive_topology(q);
+        else if(!q.code) begin
+          if(q.meta inside {8'h87,8'h88}) advertised_topology.clear();
+          if(q.meta==8'h9b && q.data.size()==1 && !q.data[0][0])
+            advertised_topology.membership_added(q.data[0][7:1]);
+          if(q.meta==8'h9c && !q.data.size())
+            advertised_topology.membership_reset(h[7:1]);
+        end
+      end
       if(private_regs) finish_private(q);
       if(length_limits_enable && q.write && !enter_hdr) begin
         if(h==8'hfc && q.data.size() && q.data[0] inside {8'h09,8'h0a}) begin
@@ -782,7 +811,7 @@ endfunction
     reset_action_valid=0;
     reset_escalation=action==8'h01 && whole_target_reset_supported;
     if(action!=0) begin
-      reset_epoch++;
+      reset_epoch++; advertised_topology.clear();
       daa=0; ccc=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
       status_protocol_error=0;
       event_queue.delete();
@@ -837,6 +866,7 @@ endfunction
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
       target_reset_patterns=0; last_target_reset=0;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
+      advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       register_pointer=0;
