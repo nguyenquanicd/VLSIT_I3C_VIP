@@ -112,3 +112,7 @@ See [Return borrowed I3C controller role to the prior owner](controller_pass_bac
 ## HDR-BT group lane configuration
 
 See [Configure and read back I3C HDR-BT group formats through MLANE](group_mlane.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT block codec
+
+See [Encode and decode I3C HDR-BT blocks across negotiated lanes](hdr_bt_blocks.md). Runtime qualification remains NOT_RUN.

@@ -6,7 +6,7 @@ Before starting the responder, configure_mlane selects the HDR-BT formats to adv
 
 On the controller, use configure_group_hdr_bt_lanes after assigning the group. It requires separate group configuration and matching format support from every cached member. It sends a directed MLANE write to the group, then reads each member's group report and counts the matching prefix. Status 15 indicates a capability or coding conflict and status 16 indicates a readback mismatch. Status 11 indicates broadcast header acquisition failure. Use configure_hdr_bt_lanes with broadcast and the complete list of HDR-BT participants to change the bus coding. The service checks each participant before transmitting the broadcast and reads back the format afterward. A direct selection through this API changes lane count within the current coding. Group configuration or broadcast ACK alone does not establish which targets applied a format.
 
-lookup_hdr_bt_format returns the selected format for an assigned dynamic or group address. Use it to bind a transport implementation to the configuration. HDR-BT block framing, lane packing on the data path, and HDR-mode CCC transport remain open.
+lookup_hdr_bt_format returns the selected format for an assigned dynamic or group address. Use it to bind a transport implementation to the configuration. The HDR-BT block codec uses this format for lane packing. Coordinated on-wire reads, writes and HDR-mode CCC transport remain open.
 
 ~~~systemverilog
 
@@ -38,3 +38,7 @@ lookup_hdr_bt_format returns the selected format for an assigned dynamic or grou
 
 
 Runtime qualification remains NOT_RUN.
+
+## HDR-BT block codec
+
+See [Encode and decode I3C HDR-BT blocks across negotiated lanes](hdr_bt_blocks.md). Runtime qualification remains NOT_RUN.

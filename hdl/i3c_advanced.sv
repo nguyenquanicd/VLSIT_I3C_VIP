@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+`include "i3c_hdr_bt.svh"
 
 // Lane-level transport for preframed streams. Lane zero carries SDA.
 interface i3c_lanes_if #(parameter int LANES=2)(input logic ref_clk,
   input logic [LANES-1:0] sampled);
   timeunit 1ns; timeprecision 1ps;
+  import i3c_hdr_bt_pkg::*;
   logic [LANES-1:0] drive,enable;
   logic scl=0;
   initial if(!(LANES inside {1,2,4})) $fatal(1,"I3C lane count");
@@ -18,6 +20,28 @@ interface i3c_lanes_if #(parameter int LANES=2)(input logic ref_clk,
     end
     enable=0;
   endtask
+  task automatic exchange_hdr_bt(const ref bt_edges_t edges,
+      output bt_samples_t observed,output bt_status_t status);
+    bit [LANES-1:0] symbols[$],owners[$];
+    logic [LANES-1:0] samples[$];
+    observed.delete();
+    status=BT_BAD_ARGUMENT;
+    if(scl!==0 || edges.size()%2) return;
+    foreach(edges[i]) begin
+      if((edges[i].drive >> LANES)!=0 || $isunknown(edges[i].value & edges[i].drive)) return;
+      symbols.push_back(edges[i].value[LANES-1:0]);
+      owners.push_back(edges[i].drive[LANES-1:0]);
+    end
+    exchange(symbols,owners,samples);
+    foreach(samples[i]) begin
+      logic [3:0] row;
+      row='z;
+      row[LANES-1:0]=samples[i];
+      observed.push_back(row);
+    end
+    status=BT_OK;
+  endtask
+
 task automatic mapped_exchange(input bit serial_bits[$],input int unsigned drive_count,
       input int unsigned lane_map[LANES],output logic result[$]);
     bit [LANES-1:0] symbols[$],owners[$],used;
