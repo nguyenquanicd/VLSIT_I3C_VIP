@@ -128,3 +128,7 @@ See [Implement direct I3C GETSTATUS Format 1 on controller and target](spec/get_
 ## I3C transfer length CCCs
 
 See [Implement I3C read write and IBI length controls](spec/length_cccs.md). Runtime qualification remains NOT_RUN.
+
+## RSTACT and Target Reset Pattern
+
+See [Implement I3C RSTACT and Target Reset Pattern](spec/target_reset.md). Runtime qualification remains NOT_RUN.

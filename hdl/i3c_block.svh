@@ -174,7 +174,8 @@ endtask
 
 // Read a directed CCC with a bounded number of target-terminated bytes.
 task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
-    input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status);
+    input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status,
+    input bit include_defining=0,input byte unsigned defining=0);
   logic ack_level,tbit;
   logic [7:0] received;
   status=1; payload.delete();
@@ -184,6 +185,10 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
   if(ack_level===0) begin
     for(int k=7;k>=0;k--) sdr(command[k],1);
     sdr(~^command,1);
+    if(include_defining) begin
+      for(int k=7;k>=0;k--) sdr(defining[k],1);
+      sdr(~^defining,1);
+    end
     header_level({dest,1'b1},ack_level);
   end
   if(ack_level!==0) begin
@@ -209,6 +214,16 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
   end
   stop_bus();
   if(status) payload.delete();
+endtask
+
+task automatic rstact_read(input bit [6:0] dest,input byte unsigned selector,
+                            output logic [7:0] value,output int unsigned status);
+  logic [7:0] result[$];
+  value='x;
+  status=1;
+  if(!(selector inside {8'h00,8'h01,8'h02,8'h81,8'h82})) return;
+  ccc_read_bytes(8'h9a,dest,1,1,result,status,1,selector);
+  if(!status) value=result[0];
 endtask
 
 task automatic get_status(input bit [6:0] dest,
@@ -396,6 +411,97 @@ task automatic event_tail(input bit [127:0] allowed,with_data,
     scl=0;
   end
   stop_bus();
+endtask
+
+task automatic rstact_bytes(input bit directed,input byte unsigned action);
+  byte unsigned command;
+  command=directed?8'h9a:8'h2a;
+  for(int j=7;j>=0;j--) sdr(command[j],1);
+  sdr(~^command,1);
+  for(int j=7;j>=0;j--) sdr(action[j],1);
+  sdr(~^action,1);
+endtask
+
+task automatic drive_target_reset(input time hold_time,input bit from_idle,
+                                  output int unsigned status);
+  logic [7:0] header;
+  logic [7:0] ignored[$];
+  int unsigned ignored_status;
+  bit competing;
+  status=0;
+  if(from_idle) begin
+    sda_oe=0;
+    tick();
+    competing=sda_in===1'b0;
+    scl=0;
+    #(hold_time);
+    if(competing || sda_in!==1'b1) begin
+      for(int j=7;j>=0;j--) begin tick(); scl=1; tick(); header[j]=sda_in; scl=0; end
+      event_tail('0,'0,0,0,header,ignored,ignored_status);
+      status=$isunknown(header)?5:7;
+      return;
+    end
+  end else #(hold_time);
+  sda_out=1; sda_oe=1;
+  #(hold_time);
+  repeat(14) begin
+    sda_out=!sda_out;
+    #(hold_time);
+    if(sda_in!==sda_out) begin status=5; stop_bus(); return; end
+  end
+  scl=1; #(hold_time);
+  sda_out=0; #(hold_time);
+  sda_oe=0; #(hold_time);
+endtask
+
+task automatic target_reset(input bit use_broadcast,input byte unsigned broadcast_action,
+    input bit [6:0] targets[$],input byte unsigned actions[$],input time hold_time,
+    output int unsigned status);
+  logic [7:0] observed;
+  logic ack_level;
+  logic [7:0] ignored[$];
+  int unsigned loss,ignored_status;
+  bit won,done;
+  status=1;
+  if($isunknown(hold_time) || hold_time<32ns || targets.size()!=actions.size() ||
+     (use_broadcast && !(broadcast_action inside {0,1,2}))) return;
+  foreach(targets[i]) begin
+    if(!legal_da(targets[i]) || !(actions[i] inside {0,1,2})) return;
+    for(int j=0;j<i;j++) if(targets[j]==targets[i]) return;
+  end
+  if(rst_n!==1) begin status=6; return; end
+  if(scl!==1 || sda_oe!==0) begin status=3; return; end
+  fork begin
+    fork
+      begin
+        if(!use_broadcast && !targets.size()) drive_target_reset(hold_time,1,status);
+        else begin
+          resolve_header(8'hfc,observed,won,loss);
+          if(!won) begin
+            event_tail('0,'0,0,0,observed,ignored,ignored_status);
+            status=$isunknown(observed)?5:7;
+          end else begin
+            tick(); scl=1; tick(); ack_level=sda_in; scl=0;
+            if(ack_level===0 && use_broadcast) rstact_bytes(0,broadcast_action);
+            foreach(targets[i]) begin
+              if(ack_level!==0) break;
+              if(use_broadcast || i) header_level(8'hfc,ack_level);
+              if(ack_level!==0) break;
+              rstact_bytes(1,actions[i]);
+              header_level({targets[i],1'b0},ack_level);
+            end
+            if(ack_level===0) drive_target_reset(hold_time,0,status);
+            else begin status=ack_level===1?2:5; stop_bus(); end
+          end
+        end
+        if(!status) begin capabilities.delete(); active_endxfer.delete(); end
+        done=1;
+      end
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!done || rst_n!==1) begin idle(); status=6; end
 endtask
 
 task automatic receive_event(input bit [127:0] allowed,with_data,input bit allow_join,

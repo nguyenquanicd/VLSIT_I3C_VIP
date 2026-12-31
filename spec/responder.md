@@ -86,3 +86,7 @@ See [private SDR and mapped HDR-DDR registers](shared_registers.md) for cross-mo
 ## GETSTATUS Format 1
 
 See [Implement direct I3C GETSTATUS Format 1 on controller and target](get_status.md). Runtime qualification remains NOT_RUN.
+
+## RSTACT and Target Reset Pattern
+
+See [Implement I3C RSTACT and Target Reset Pattern](target_reset.md). Runtime qualification remains NOT_RUN.

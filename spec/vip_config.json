@@ -54,6 +54,7 @@
   ],
   "injection": "UNKNOWN_DATA",
   "service_sequences": [
+    "i3c_target_reset_seq",
     "i3c_ccc_write_seq",
     "i3c_assign_addresses_seq",
     "i3c_accept_event_seq",

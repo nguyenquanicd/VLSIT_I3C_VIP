@@ -1243,3 +1243,41 @@ class i3c_set_events_cmd extends i3c_service_item;
   endtask
 endclass
 typedef i3c_service_seq #(i3c_set_events_cmd) i3c_set_events_seq;
+
+
+class i3c_target_reset_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_target_reset_cmd)
+  bit p_use_broadcast;
+  byte unsigned p_broadcast_action;
+  bit [6:0] p_targets[$];
+  byte unsigned p_actions[$];
+  time p_hold_time=40ns;
+  int unsigned p_status;
+  function new(string name="i3c_target_reset_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_target_reset_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_use_broadcast=src.p_use_broadcast;
+    p_broadcast_action=src.p_broadcast_action;
+    p_targets=src.p_targets;
+    p_actions=src.p_actions;
+    p_hold_time=src.p_hold_time;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_target_reset_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    return p_use_broadcast==other.p_use_broadcast && p_broadcast_action==other.p_broadcast_action &&
+           p_targets===other.p_targets && p_actions===other.p_actions &&
+           p_hold_time===other.p_hold_time && p_status===other.p_status &&
+           super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.target_reset(p_use_broadcast,p_broadcast_action,p_targets,p_actions,p_hold_time,p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_target_reset_cmd) i3c_target_reset_seq;

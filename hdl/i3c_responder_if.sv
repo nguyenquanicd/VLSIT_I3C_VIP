@@ -64,6 +64,85 @@ endfunction
   bit [1:0] status_activity;
   bit [3:0] status_pending_irq=1;
   bit length_limits_enable;
+  bit target_reset_enable,whole_target_reset_supported=1;
+  bit peripheral_reset_keeps_address=1;
+  time peripheral_reset_recovery=1ms,whole_reset_recovery=1s;
+  byte unsigned peripheral_reset_return='1,whole_reset_return='1;
+  bit reset_action_valid,reset_escalation,rstact_direct_valid;
+  byte unsigned reset_action,rstact_direct_selector;
+  byte unsigned last_target_reset;
+  longint unsigned target_reset_patterns;
+  int unsigned reset_pattern_serial;
+  logic reset_previous_scl,reset_previous_sda;
+  bit reset_frame_active,reset_clear_on_clock;
+  int unsigned reset_low_transitions;
+  bit reset_low_invalid;
+  bit [1:0] reset_pattern_stage;
+  realtime reset_last_edge;
+
+  function automatic bit rstact_action_supported(input byte unsigned selector);
+    return selector inside {0,1} || (selector==2 && whole_target_reset_supported);
+  endfunction
+
+  function automatic bit rstact_target_ack(input bit rd);
+    if(!rstact_direct_valid) return 0;
+    if(rstact_action_supported(rstact_direct_selector)) return 1;
+    return rd && (rstact_direct_selector==8'h81 ||
+                  (rstact_direct_selector==8'h82 && whole_target_reset_supported));
+  endfunction
+
+  // The detector can still trigger while the SDR or HDR service is blocked.
+  always @(scl or sda or negedge rst_n) begin
+    if(rst_n!==1 || !target_reset_enable) begin
+      reset_pattern_serial=0;
+      reset_pattern_stage=0;
+      reset_low_transitions=0;
+      reset_low_invalid=0;
+      reset_frame_active=0;
+      reset_clear_on_clock=0;
+      reset_action_valid=0;
+      reset_last_edge=$realtime;
+    end else if(scl!==reset_previous_scl) begin
+      if(scl===1'b0) begin
+        if(reset_clear_on_clock) reset_action_valid=0;
+        reset_clear_on_clock=0;
+        reset_low_transitions=0;
+        reset_low_invalid=$isunknown(sda) || reset_previous_scl!==1'b1;
+        reset_pattern_stage=0;
+      end else begin
+        reset_pattern_stage=(scl===1'b1 && !reset_low_invalid &&
+            reset_low_transitions==14 && sda===1'b1 && $realtime-reset_last_edge>=32ns)?1:0;
+      end
+      reset_last_edge=$realtime;
+    end else if(sda!==reset_previous_sda) begin
+      if(scl===1'b0) begin
+        if($isunknown({sda,reset_previous_sda}) || $realtime-reset_last_edge<32ns)
+          reset_low_invalid=1;
+        if(reset_low_transitions || sda===1'b0) begin
+          if(reset_low_transitions<15) reset_low_transitions++;
+        end
+      end else if(scl===1'b1 && !$isunknown({sda,reset_previous_sda})) begin
+        if(sda===1'b0) begin
+          if(reset_pattern_stage==1 && $realtime-reset_last_edge>=32ns)
+            reset_pattern_stage=2;
+          else begin
+            reset_pattern_stage=0;
+            if(!reset_frame_active) reset_clear_on_clock=1;
+          end
+          reset_frame_active=1;
+        end else begin
+          if(reset_pattern_stage==2 && $realtime-reset_last_edge>=32ns)
+            reset_pattern_serial++;
+          reset_pattern_stage=0;
+          reset_frame_active=0;
+          reset_clear_on_clock=0;
+        end
+      end else reset_pattern_stage=0;
+      reset_last_edge=$realtime;
+    end
+    reset_previous_scl=scl;
+    reset_previous_sda=sda;
+  end
   bit [15:0] reset_mwl='1,reset_mrl='1,mwl_min=1,mrl_min=1,mwl_max='1,mrl_max='1;
   bit [7:0] reset_mibi=0;
   bit [15:0] max_write_length='1,max_read_length='1;
@@ -317,19 +396,21 @@ endfunction
       enter_hdr=0;
       q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
-      if(h==8'hfc) begin daa=0; direct_pending=0; getstatus_format1=0; end
+      if(h==8'hfc) begin daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0; end
       if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
-           !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b))))) begin
+           !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b)) &&
+           !(target_reset_enable && direct_pending && ccc==8'h9a && !rstact_target_ack(h[0]))))) begin
         @(negedge scl);
         // A different target may be first in a directed identity read.
         // Keep the CCC until the next repeated START or a terminating STOP.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
-                              (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc)) &&
+                              (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc) ||
+                              (target_reset_enable && ccc==8'h9a)) &&
            !$isunknown(h)) begin
           forever begin
             @(sda);
@@ -340,6 +421,12 @@ endfunction
         direct_pending=0; return;
       end
       @(negedge scl); sda_out=0; sda_oe=1; @(posedge scl); @(negedge scl); sda_oe=0;
+      if(target_reset_enable && direct_pending && ccc==8'h90 && h[7:1]!=7'h7e)
+        reset_escalation=0;
+      if(target_reset_enable && direct_pending && ccc==8'h9a && h[7:1]!=7'h7e) begin
+        reset_escalation=0;
+        if(!h[0]) begin reset_action=rstact_direct_selector; reset_action_valid=1; end
+      end
       if(h==8'hfd && daa) begin
         bit [63:0] stream;
         stream={pid,bcr,dcr};
@@ -360,7 +447,8 @@ endfunction
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
-                       (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc);
+                       (getstatus_enable && getstatus_format1) || direct_length_ccc(ccc) ||
+                       (target_reset_enable && ccc==8'h9a);
       end
       fork
         begin
@@ -383,6 +471,13 @@ endfunction
               r=new();
               r.data.push_back(limit[15:8]); r.data.push_back(limit[7:0]);
               if(q.meta==8'h8c && bcr[2]) r.data.push_back(max_ibi_length);
+            end else if(target_reset_enable && q.meta==8'h9a) begin
+              r=new();
+              case(rstact_direct_selector)
+                8'h81: r.data.push_back(peripheral_reset_return);
+                8'h82: r.data.push_back(whole_reset_return);
+                default: r.data.push_back(reset_action_valid?reset_action:8'h80);
+              endcase
             end else if(getstatus_enable && getstatus_format1 && q.meta==8'h90) begin
               bit pending_ibi;
               foreach(event_queue[i]) if(!event_queue[i].hot) pending_ibi=1;
@@ -419,6 +514,10 @@ endfunction
             end
             q.data.push_back(v);
             if(h==8'hfc && q.data.size()>1) getstatus_format1=0;
+            if(target_reset_enable && h==8'hfc && ccc==8'h9a && q.data.size()>1) begin
+              rstact_direct_valid=q.data.size()==2 && !q.code;
+              if(rstact_direct_valid) rstact_direct_selector=v;
+            end
             if(enable_hdr && h==8'hfc && q.data.size()==2) defining_byte=v;
             if(enable_hdr && ((q.meta==8'h92 && q.data.size()==1) ||
                (h==8'hfc && ccc=='h12 && q.data.size()==3)) && !q.code) begin
@@ -457,6 +556,11 @@ endfunction
       if(length_limits_enable && private_sdr && q.write && q.data.size()>max_write_length) begin
         q.code=2;
         if(getstatus_enable) status_protocol_error=1;
+      end
+      if(target_reset_enable && h==8'hfc && q.data.size() &&
+         q.data[0]==8'h2a && q.data.size()==2 && !q.code &&
+         rstact_action_supported(q.data[1][7:0])) begin
+        reset_action=q.data[1][7:0]; reset_action_valid=1; reset_escalation=0;
       end
       if(private_regs) finish_private(q);
       if(length_limits_enable && q.write && !enter_hdr) begin
@@ -618,6 +722,42 @@ endfunction
     end
   endtask
 
+  task automatic apply_target_reset();
+    packet observation;
+    byte unsigned action;
+    action=reset_action_valid?reset_action:
+         (reset_escalation && whole_target_reset_supported?8'h02:8'h01);
+    last_target_reset=action;
+    target_reset_patterns++;
+    reset_action_valid=0;
+    reset_escalation=action==8'h01 && whole_target_reset_supported;
+    if(action!=0) begin
+      reset_epoch++;
+      daa=0; ccc=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
+      status_protocol_error=0;
+      event_queue.delete();
+      register_pointer=0;
+      reset_length_limits();
+      ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
+      staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
+      if(action==8'h02 || !peripheral_reset_keeps_address) begin assigned=0; dynamic_addr=0; end
+      if(flush_on_reset) discard_queued();
+    end
+    observation=new();
+    observation.meta=32'h4000002a;
+    observation.side.push_back(action);
+    notify_request(observation);
+    if(action!=0) begin
+      fork begin
+        fork
+          #((action==8'h02) ? whole_reset_recovery : peripheral_reset_recovery);
+          wait(rst_n!==1);
+        join_any
+        disable fork;
+      end join
+    end
+  endtask
+
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
     if(length_limits_enable && (!mwl_min || !mrl_min ||
@@ -628,13 +768,22 @@ endfunction
     ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
     idle();
     forever begin
+      int unsigned seen_reset;
       wait(rst_n===1);
+      seen_reset=reset_pattern_serial;
       fork
         begin forever serve_one(); end
         wait(rst_n!==1);
+        wait(target_reset_enable && reset_pattern_serial!=seen_reset);
       join_any
       disable fork;
       idle();
+      if(rst_n===1 && reset_pattern_serial!=seen_reset) begin
+        apply_target_reset();
+        if(rst_n===1) continue;
+      end
+      reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
+      target_reset_patterns=0; last_target_reset=0;
       daa=0; assigned=0; dynamic_addr=0; event_queue.delete();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
