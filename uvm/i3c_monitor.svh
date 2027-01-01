@@ -224,6 +224,22 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  function bit get_pending_read_hdr_ddr(input i3c_topology_pkg::pending_read_notice_t notice,
+      input logic [7:0] opcode,input int unsigned expected_bytes,output bt_bytes_t payload);
+    payload.delete();
+    if(!hdr || hdr_bt || aborted_by_reset || malformed || terminated || rejected || !has_crc ||
+       read_en!==1 || $isunknown({notice.source,opcode,expected_bytes}) ||
+       !i3c_topology_pkg::is_pending_read_mdb(notice.mdb) || !expected_bytes ||
+       address!=={3'b0,notice.source} || command[15:8]!==opcode ||
+       words.size()!=(64'(expected_bytes)+1)/2) return 0;
+    if(expected_bytes%2 && words[words.size()-1][7:0]!==0) return 0;
+    foreach(words[i]) begin
+      payload.push_back(words[i][15:8]);
+      if(payload.size()<expected_bytes) payload.push_back(words[i][7:0]);
+    end
+    return 1;
+  endfunction
+
   function bit get_timing_information(output logic [31:0] timing_bytes);
     timing_bytes='x;
     if((hdr && !hdr_bt) || aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||

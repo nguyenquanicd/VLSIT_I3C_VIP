@@ -169,7 +169,7 @@ class i3c_pending_read_cmd extends i3c_service_item;
   bit [127:0] p_allowed;
   int unsigned p_max_ibi_bytes=16,p_max_read_bytes=256,p_attempts=3;
   int unsigned p_ibi_budget=4096,p_read_budget=8192,p_ibi_status;
-  bit p_use_hdr_bt,p_crc32;
+  bit p_use_hdr_bt,p_use_hdr_ddr,p_crc32;
   logic [7:0] p_hdr_format=0;
   logic [31:0] p_hdr_command=0;
   time p_hdr_exit_hold=40ns;
@@ -192,6 +192,7 @@ class i3c_pending_read_cmd extends i3c_service_item;
     p_read_budget=src.p_read_budget;
     p_ibi_status=src.p_ibi_status;
     p_use_hdr_bt=src.p_use_hdr_bt;
+    p_use_hdr_ddr=src.p_use_hdr_ddr;
     p_crc32=src.p_crc32;
     p_hdr_format=src.p_hdr_format;
     p_hdr_command=src.p_hdr_command;
@@ -206,7 +207,8 @@ class i3c_pending_read_cmd extends i3c_service_item;
     return p_allowed===other.p_allowed && p_max_ibi_bytes===other.p_max_ibi_bytes &&
            p_max_read_bytes===other.p_max_read_bytes && p_attempts===other.p_attempts &&
            p_ibi_budget===other.p_ibi_budget && p_read_budget===other.p_read_budget &&
-           p_use_hdr_bt===other.p_use_hdr_bt && p_crc32===other.p_crc32 &&
+           p_use_hdr_bt===other.p_use_hdr_bt && p_use_hdr_ddr===other.p_use_hdr_ddr &&
+           p_crc32===other.p_crc32 &&
            p_hdr_format===other.p_hdr_format && p_hdr_command===other.p_hdr_command &&
            p_hdr_exit_hold===other.p_hdr_exit_hold && p_hdr_status===other.p_hdr_status &&
            p_ibi_status===other.p_ibi_status && p_notice.source===other.p_notice.source &&
@@ -222,7 +224,11 @@ class i3c_pending_read_cmd extends i3c_service_item;
     p_notice.source='x; p_notice.mdb='x; p_notice.context_bytes.delete();
     p_notice.context_truncated=0;
     status=1;
-    if(!p_max_read_bytes || (!p_use_hdr_bt && !p_attempts) || !p_read_budget) return;
+    if(!p_max_read_bytes || (p_use_hdr_bt && p_use_hdr_ddr) ||
+       (p_use_hdr_ddr && ($isunknown(p_hdr_command) || p_hdr_command[31:8]!=0 ||
+                        !p_hdr_command[7])) ||
+       (!p_use_hdr_bt && !p_use_hdr_ddr && !p_attempts) ||
+       (!p_use_hdr_ddr && !p_read_budget)) return;
     bus.receive_pending_read(p_allowed,p_max_ibi_bytes,p_ibi_budget,p_notice,p_ibi_status);
     status=p_ibi_status;
     if(i3c_topology_pkg::is_pending_read_mdb(p_notice.mdb)) begin
@@ -230,7 +236,9 @@ class i3c_pending_read_cmd extends i3c_service_item;
         bus.fetch_pending_read_hdr_bt(p_notice,p_hdr_format,p_hdr_command,p_crc32,
                                      p_max_read_bytes,p_read_budget,p_hdr_exit_hold,p_data,p_hdr_status);
         status=int'(p_hdr_status);
-      end else bus.fetch_pending_read_sdr(p_notice,p_max_read_bytes,p_attempts,p_read_budget,p_data,status);
+      end else if(p_use_hdr_ddr)
+        bus.fetch_pending_read_hdr_ddr(p_notice,p_hdr_command[7:0],p_max_read_bytes,p_data,status);
+      else bus.fetch_pending_read_sdr(p_notice,p_max_read_bytes,p_attempts,p_read_budget,p_data,status);
     end
   endtask
 endclass

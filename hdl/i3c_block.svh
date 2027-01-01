@@ -1042,6 +1042,28 @@ task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
 endtask
 
 
+task automatic fetch_pending_read_hdr_ddr(input pending_read_notice_t notice,
+    input logic [7:0] opcode,input int unsigned expected_bytes,
+    output logic [7:0] payload[$],output int unsigned status);
+  bit [15:0] words[$];
+  int unsigned word_count,transferred;
+  payload.delete();
+  status=4;
+  if($isunknown({notice.source,opcode,expected_bytes}) || !is_pending_read_mdb(notice.mdb) ||
+     !legal_da(notice.source) || !opcode[7] || !expected_bytes || expected_bytes>32'h7ffffffe) return;
+  word_count=(expected_bytes+1)/2;
+  flow_ddr(opcode,notice.source,0,0,0,word_count,words,transferred,status);
+  if(status) return;
+  if(words.size()!=word_count || (expected_bytes%2 && words[word_count-1][7:0]!=0)) begin
+    status=1;
+    return;
+  end
+  foreach(words[i]) begin
+    payload.push_back(words[i][15:8]);
+    if(payload.size()<expected_bytes) payload.push_back(words[i][7:0]);
+  end
+endtask
+
 // Defining byte belongs before the repeated START of a directed CCC.
 task automatic endxfer(input bit broadcast,rd,input bit[6:0] address,
     input byte unsigned subcommand,inout byte unsigned value,output bit ok);

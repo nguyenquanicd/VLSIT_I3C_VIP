@@ -18,6 +18,14 @@ After `receive_pending_read`, call `fetch_pending_read_hdr_bt` with the notice, 
 
 For immediate fetch in UVM, set `p_use_hdr_bt=1` on `i3c_pending_read_seq` and supply `p_hdr_format`, `p_hdr_command` and `p_crc32` as negotiated. In this mode `p_max_read_bytes` carries the exact logical byte count. `p_hdr_status` returns the HDR-BT result alongside the SDR `p_ibi_status`.
 
+## HDR-DDR follow-up
+
+On a Target with `enable_hdr=1`, pass `use_hdr_bt=0`, the negotiated eight-bit read opcode as `hdr_command`, and `use_hdr_ddr=1` to `queue_pending_read`. The read opcode has bit 7 set. The Target reserves the payload for that address and command, and the notification itself still travels as an SDR IBI. An HDR-DDR command rejected before data leaves the pending payload available. Once the matching read is accepted, the payload is consumed.
+
+Call `fetch_pending_read_hdr_ddr` with the notice, opcode and exact logical byte count. It uses normal HDR-DDR entry, word parity and CRC. Bytes are packed high byte first in each data word, with a zero low byte in the last word for an odd-length payload. The controller checks the read length and pad, and returns only logical bytes. The passive accessor `get_pending_read_hdr_ddr` applies the same address, opcode and length checks to a complete HDR-DDR observation with a valid CRC.
+
+For immediate UVM service, set `p_use_hdr_ddr=1`, pass the opcode in `p_hdr_command` and provide the exact byte count in `p_max_read_bytes`. The inherited status reports the HDR-DDR result. `p_ibi_status` preserves the original SDR IBI result.
+
 Runtime qualification remains NOT_RUN.
 
 [MIPI I3C Basic v1.2, Pending Read Notification](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=93)

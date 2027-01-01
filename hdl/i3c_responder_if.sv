@@ -306,7 +306,7 @@ endfunction
     max_ibi_length=reset_mibi;
   endfunction
   typedef struct {
-    bit hot,role_request,timed,pending_read,pending_hdr_bt;
+    bit hot,role_request,timed,pending_read,pending_hdr_bt,pending_hdr_ddr;
     logic [31:0] pending_command;
     int unsigned timing_epoch;
     realtime event_ns;
@@ -316,7 +316,7 @@ endfunction
   } event_request_t;
   event_request_t event_queue[$];
   bit pending_read_support,pending_read_notifications_enabled,pending_read_active;
-  bit pending_read_hdr_bt;
+  bit pending_read_hdr_bt,pending_read_hdr_ddr;
   logic [31:0] pending_read_command;
   octet_t pending_read_mdb;
   byte unsigned pending_read_data[$];
@@ -324,6 +324,7 @@ endfunction
   function automatic void clear_pending_read();
     pending_read_active=0;
     pending_read_hdr_bt=0;
+    pending_read_hdr_ddr=0;
     pending_read_command=0;
     pending_read_data.delete();
   endfunction
@@ -855,9 +856,10 @@ endfunction
     logic [9:0] trailer;
     logic first,second,v;
     logic [4:0] crc;
-    bit rd,terminated,mapped;
+    bit rd,terminated,mapped,pending_match;
     hdr_window_t win;
     q=new();
+    q.code=0;
     for(int i=19;i>=0;i--) edge_bit(0,0,cmd[i]);
     if(!assigned || $isunknown(cmd[9:3]) ||
        (cmd[9:3]!==dynamic_addr && !(group_capacity && !cmd[17] && group_addresses[cmd[9:3]]))) begin
@@ -868,8 +870,19 @@ endfunction
     if(cmd[19:18]!==1 || cmd[1:0]!==ddr_parity(cmd[17:2]) || cmd[0]!==1 ||
        $isunknown(cmd)) q.code=2;
     crc=ddr_crc(31,cmd[17:2]);
-    mapped=register_mode && !$isunknown(cmd) && hdr_windows.exists(cmd[16:10]);
-    if(mapped) begin
+    pending_match=rd && pending_read_active && pending_read_hdr_ddr &&
+                  cmd[9:3]===dynamic_addr && cmd[17:10]===pending_read_command[7:0];
+    mapped=!pending_match && register_mode && !$isunknown(cmd) && hdr_windows.exists(cmd[16:10]);
+    if(pending_match) begin
+      r=new();
+      if(!q.code && (!length_limits_enable || pending_read_data.size()<=max_read_length)) begin
+        for(int i=0;i<pending_read_data.size();i+=2) begin
+          byte unsigned low_byte;
+          low_byte=i+1<pending_read_data.size()?pending_read_data[i+1]:8'h00;
+          r.data.push_back({16'b0,pending_read_data[i],low_byte});
+        end
+      end
+    end else if(mapped) begin
       win=hdr_windows[cmd[16:10]];
       if(rd) begin
         r=new();
@@ -887,6 +900,10 @@ endfunction
     edge_bit(rd || write_ack,0,second);
     if(first!==1 || second!==0) q.code=1;
     if(rd) begin
+      if(pending_match && !q.code) begin
+        q.side.push_back(32'(pending_read_mdb));
+        clear_pending_read();
+      end
       foreach(r.data[k]) begin
         if(k) begin
           edge_bit(1,1,v); edge_bit(0,0,second);
@@ -989,7 +1006,8 @@ endfunction
            !(direct_pending && directed_activity_ccc(ccc) && h[0]) &&
            !(direct_pending && ccc==SETBRGTGT && (!bridge_enable || h[0])) &&
            !(direct_pending && ccc==SETROUTE && (!routing_enable || h[0])) &&
-           !(h[0] && !direct_pending && pending_read_active && !pending_read_hdr_bt &&
+           !(h[0] && !direct_pending && pending_read_active &&
+             !pending_read_hdr_bt && !pending_read_hdr_ddr &&
              length_limits_enable &&
              pending_read_data.size()>max_read_length) &&
            !(direct_pending && (bridge_enable || routing_enable) && ccc inside {8'h9b,8'h9c}) &&
@@ -1083,7 +1101,7 @@ endfunction
               if(!route_read_results[route_id].size()) route_read_results.delete(route_id);
               q.side[1]=r.id;
             end else if(private_sdr && h[7:1]==dynamic_addr && pending_read_active &&
-                        !pending_read_hdr_bt) begin
+                        !pending_read_hdr_bt && !pending_read_hdr_ddr) begin
               r=take_pending_read();
               q.side.push_back(r.id);
               private_regs=0;
@@ -1401,11 +1419,13 @@ endfunction
 
   function automatic bit queue_pending_read(input logic [7:0] mdb,
       input byte unsigned context_bytes[$],data[$],input int unsigned retries=0,
-      input bit use_hdr_bt=0,input logic [31:0] hdr_command=0);
+      input bit use_hdr_bt=0,input logic [31:0] hdr_command=0,input bit use_hdr_ddr=0);
     event_request_t e;
     if(rst_n!==1 || !assigned || !legal_da(dynamic_addr) || !bcr[2] ||
        !pending_read_support || !pending_read_notifications_enabled || pending_read_active ||
        !is_pending_read_mdb(mdb) || !data.size() ||
+       (use_hdr_ddr && (use_hdr_bt || !enable_hdr || $isunknown(hdr_command) ||
+                        hdr_command[31:8]!=0 || !hdr_command[7])) ||
        (use_hdr_bt && (!hdr_bt_enable || $isunknown(hdr_command) ||
                        data.size()+(data.size()%2)>hdr_bt_max_bytes)) ||
        (length_limits_enable && (data.size()>max_read_length ||
@@ -1413,6 +1433,7 @@ endfunction
     foreach(event_queue[i]) if(event_queue[i].pending_read) return 0;
     e.hot=0; e.role_request=0; e.timed=0; e.pending_read=1;
     e.pending_hdr_bt=use_hdr_bt;
+    e.pending_hdr_ddr=use_hdr_ddr;
     e.pending_command=hdr_command;
     e.payload=context_bytes;
     e.payload.push_front(mdb);
@@ -1521,6 +1542,7 @@ endfunction
           if(e.pending_read && i==0) begin
             pending_read_active=1;
             pending_read_hdr_bt=e.pending_hdr_bt;
+            pending_read_hdr_ddr=e.pending_hdr_ddr;
             pending_read_command=e.pending_command;
             pending_read_mdb=e.payload[0];
             pending_read_data=e.read_bytes;
