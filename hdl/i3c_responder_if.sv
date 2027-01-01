@@ -70,6 +70,7 @@ function automatic bit legal_da(input bit [6:0] a);
   return a>=8 && a<120 && !(a inside {7'h3e,7'h5e,7'h6e,7'h76});
 endfunction
   bit [6:0] static_addr;
+  bit setaasa_enable=0;
   bit [47:0] pid;
   bit [7:0] bcr,dcr,ccc;
   bit getstatus_enable,getstatus_format1,status_protocol_error;
@@ -989,6 +990,16 @@ endfunction
         end
       end
       if(private_regs) finish_private(q);
+      if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]===SETAASA) begin
+        q.meta=SETAASA;
+        if(q.data.size()!=1) q.code=2;
+        if(!q.code) begin
+          advertised_topology.clear();
+          if(setaasa_enable && !assigned && legal_da(static_addr)) begin
+            dynamic_addr=static_addr; assigned=1; daa=0;
+          end
+        end
+      end
       if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]==SETBUSCON) begin
         q.meta=SETBUSCON;
         if(q.data.size()<2) q.code=2;

@@ -35,6 +35,13 @@ class i3c_transfer extends uvm_sequence_item;
   logic [6:0] assigned_group;
   logic [63:0] target_identity;
   logic [7:0] observed_ccc,observed_defining;
+  function bit is_setaasa();
+    return !hdr && !hdr_bt && !aborted_by_reset && !malformed &&
+           header===8'hfc && header_ack===1 && words.size()==1 && ninth.size()==1 &&
+           words[0][7:0]===i3c_topology_pkg::SETAASA &&
+           ninth[0]===~^i3c_topology_pkg::SETAASA;
+  endfunction
+
   function bit get_bus_context(output logic [7:0] bus_context,
                                output logic [7:0] context_data[$],
                                input int unsigned hdr_context_data_count=0);
@@ -455,6 +462,7 @@ class i3c_monitor extends uvm_monitor;
       end
       if(item.words.size()!=1) return;
       if(item.observed_ccc==8'h06) clear_inventory();
+      else if(item.is_setaasa()) advertised_topology.clear();
       else if(item.observed_ccc inside {8'h07,8'h2c}) begin
         advertised_topology.clear();
         if(item.observed_ccc==8'h07 && item.repeated_end) pending_ccc=7;

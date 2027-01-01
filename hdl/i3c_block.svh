@@ -1360,6 +1360,40 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
 endtask
 
 
+// SETAASA acts on the whole bus. The supplied inventory must cover every
+// eligible target. Reserve every candidate before inspecting its identity.
+task automatic assign_static_addresses(input bit [6:0] targets[$],
+    input logic [47:0] expected_pids[$],input bit [127:0] occupied,
+    output bit [127:0] reserved,confirmed,output logic [63:0] identities[$],
+    output int unsigned codes[$],output int unsigned status);
+  bit [127:0] candidates;
+  bit seen_pids[bit [47:0]];
+  bit ack,mismatch;
+  int unsigned completed;
+  status=1; reserved=occupied; confirmed='0; candidates='0;
+  identities.delete(); codes.delete();
+  if(!targets.size() || expected_pids.size()!=targets.size()) return;
+  foreach(targets[i]) begin
+    if(!legal_da(targets[i]) || occupied[targets[i]] || candidates[targets[i]] ||
+       group_members.exists(targets[i]) || $isunknown(expected_pids[i]) ||
+       seen_pids.exists(expected_pids[i])) return;
+    candidates[targets[i]]=1;
+    seen_pids[expected_pids[i]]=1;
+  end
+  if(sda_in!==1 || scl!==1) begin status=3; return; end
+  ccc_write(SETAASA,7'h7e,{},ack);
+  if(!ack) begin status=2; return; end
+  reserved|=candidates;
+  foreach(targets[i]) forget_target(targets[i]);
+  identity_group(targets,1,identities,codes,completed,status);
+  mismatch=0;
+  foreach(codes[i]) if(codes[i]==0) begin
+    if(identities[i][63:16]===expected_pids[i]) confirmed[targets[i]]=1;
+    else begin codes[i]=8; mismatch=1; end
+  end
+  if(!status && mismatch) status=8;
+endtask
+
 // Ordered private SDR messages. Every message acquires the bus independently.
 task automatic sdr_train(input bit [6:0] targets[$],input bit reads[$],
     input int unsigned lengths[$],input longint unsigned offsets[$],

@@ -1097,6 +1097,47 @@ class i3c_identity_group_cmd extends i3c_service_item;
 endclass
 typedef i3c_service_seq #(i3c_identity_group_cmd) i3c_identity_group_seq;
 
+class i3c_setaasa_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_setaasa_cmd)
+  bit [6:0] p_targets[$];
+  logic [47:0] p_expected_pids[$];
+  bit [127:0] p_occupied,p_reserved,p_confirmed;
+  logic [63:0] p_identities[$];
+  int unsigned p_codes[$],p_status;
+
+  function new(string name="i3c_setaasa_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_setaasa_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_targets=src.p_targets;
+    p_expected_pids=src.p_expected_pids;
+    p_occupied=src.p_occupied;
+    p_reserved=src.p_reserved;
+    p_confirmed=src.p_confirmed;
+    p_identities=src.p_identities;
+    p_codes=src.p_codes;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_setaasa_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    return p_targets===other.p_targets && p_expected_pids===other.p_expected_pids &&
+           p_occupied===other.p_occupied && p_reserved===other.p_reserved &&
+           p_confirmed===other.p_confirmed && p_identities===other.p_identities &&
+           p_codes===other.p_codes && p_status===other.p_status &&
+           super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.assign_static_addresses(p_targets,p_expected_pids,p_occupied,p_reserved,p_confirmed,
+                                p_identities,p_codes,p_status);
+    status=p_status;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_setaasa_cmd) i3c_setaasa_seq;
+
 class i3c_sdr_train_cmd extends i3c_service_item;
   `uvm_object_utils(i3c_sdr_train_cmd)
   bit [6:0] p_targets[$]; // input

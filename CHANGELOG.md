@@ -1,5 +1,7 @@
 # Unreleased
 
+Added SDR SETAASA for pre-inventoried static-address targets, with optional responder participation and grouped controller identity confirmation.
+
 Initial unverified initiator and pin monitor preview.
 
 ## Unreleased block API

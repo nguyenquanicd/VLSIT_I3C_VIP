@@ -1,5 +1,7 @@
 # I3C target discovery
 
+For a known roster of eligible I²C static-address targets, see [SETAASA broadcast assignment](setaasa.md).
+
 Connect each target to the same resolved SDA with a pull-up. Configure a distinct 48-bit pid, bcr and dcr on each responder before START. Set static_addr for targets using SETDASA. A bus reset clears dynamic assignments. RSTDAA (06h) also clears them.
 
 * daa_discover sends ENTDAA with an ordered pool and a bitmap of unavailable addresses. Exclude existing dynamic assignments, legacy devices and static addresses still in use. Only unassigned targets participate. Arbitration losers release SDA and can rejoin the following round. Identical 64-bit streams cannot be distinguished electrically.
