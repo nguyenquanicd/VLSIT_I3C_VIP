@@ -13,6 +13,8 @@ package i3c_topology_pkg;
   localparam octet_t GETSTATUS=8'h90, GETMXDS=8'h94, GETCAPS=8'h95, ROLE_SELECTOR=8'h91;
   localparam octet_t SETBRGTGT=8'h93, SETROUTE=8'h96;
   localparam octet_t VTCAPS=8'h93, VIRTUAL_DETECT=8'h04, VIRTUAL_INDICATION=8'h84;
+  localparam octet_t ENTTM=8'h0b, TESTPAT=8'h5a;
+  localparam logic [31:0] FIXED_TEST_PATTERN=32'ha55aa55a;
   localparam octet_t RSTACT_DIRECT=8'h9a;
   localparam octet_t SETXTIME_BCAST=8'h28,SETXTIME_DIRECT=8'h98,GETXTIME=8'h99;
   localparam octet_t TIMING_MODE0=8'hdf,TIMING_EXIT=8'hff;

@@ -4,6 +4,8 @@ Use hdr_bt_ccc with a dynamic address for GETBCR, GETDCR, GETSTATUS, GETCAPS, or
 
 Pass defining_byte 91h to select PRECR, CRCAPS, or CRHDLY for a controller-capable target that advertises the corresponding support. Both controller and passive monitor take the defining byte from the HDR-BT Indicator. GETCAP3 reports GETSTATUS and GETCAPS defining-byte support in bits 4 and 3, respectively. Handoff preparation checks the GETCAPS flag in bit 3 before requesting CRCAPS. See [MIPI I3C Basic GETCAPS capability fields](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=225).
 
+For GETCAPS, defining byte 5Ah selects the four-byte [fixed test pattern](bus_test_modes.md#fixed-test-pattern) when the responder has enabled TESTPAT.
+
 The wire transport sends complete byte pairs and includes the padding in its CRC. A one-byte GETBCR, GETDCR or CRHDLY response returns one logical byte in the result. GETMXDS returns two or five logical bytes. GETCAPS can expose a zero second CRCAPS byte when the sender emits one meaningful byte and a pad. CRCAP2 zero indicates that the optional flags are clear. Use get_status_word and get_handoff_preparation on passive transfer items to read verified responses.
 
 ~~~systemverilog

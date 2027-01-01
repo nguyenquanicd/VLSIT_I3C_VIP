@@ -111,6 +111,34 @@ class i3c_transfer extends uvm_sequence_item;
     return i3c_topology_pkg::decode_virtual_caps(bytes_q,caps);
   endfunction
 
+  function bit get_vendor_test_mode(output bit enabled);
+    enabled=0;
+    if(hdr || hdr_bt || aborted_by_reset || malformed || header!==8'hfc ||
+       header_ack!==1 || words.size()!=2 || ninth.size()!=2 ||
+       words[0]!==32'(i3c_topology_pkg::ENTTM) || !(words[1] inside {32'd0,32'd1})) return 0;
+    foreach(words[i]) if($isunknown(words[i]) || ninth[i]!==~^words[i][7:0]) return 0;
+    enabled=words[1][0];
+    return 1;
+  endfunction
+
+  function bit get_test_pattern(output logic [31:0] pattern,output int unsigned count);
+    pattern=0; count=0;
+    if(aborted_by_reset || malformed || read_en!==1 || header_ack!==1 || group_addressed ||
+       observed_ccc!==i3c_topology_pkg::GETCAPS ||
+       observed_defining!==i3c_topology_pkg::TESTPAT) return 0;
+    if(hdr_bt) begin
+      if(hdr_bt_status!=BT_OK || terminated || words.size()!=4) return 0;
+    end else begin
+      if(hdr || !(words.size() inside {[1:4]}) || ninth.size()!=words.size()) return 0;
+      foreach(ninth[i])
+        if($isunknown(ninth[i]) || (i+1<words.size() && ninth[i]!==1)) return 0;
+    end
+    foreach(words[i]) if($isunknown(words[i][7:0])) return 0;
+    foreach(words[i]) pattern[31-8*i-:8]=words[i][7:0];
+    count=words.size();
+    return 1;
+  endfunction
+
   function bit get_controller_role_reply(output logic [7:0] reply,
                                           output bit committed);
     reply='x; committed=0;

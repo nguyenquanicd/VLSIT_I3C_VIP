@@ -130,6 +130,40 @@ class i3c_read_virtual_caps_cmd extends i3c_service_item;
 endclass
 typedef i3c_service_seq #(i3c_read_virtual_caps_cmd) i3c_read_virtual_caps_seq;
 
+class i3c_vendor_test_mode_cmd extends i3c_service_item;
+  bit p_enable,p_ack;
+  `uvm_object_utils_begin(i3c_vendor_test_mode_cmd)
+    `uvm_field_int(p_enable,UVM_DEFAULT)
+    `uvm_field_int(p_ack,UVM_DEFAULT)
+  `uvm_object_utils_end
+  function new(string name="i3c_vendor_test_mode_cmd");
+    super.new(name);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.set_vendor_test_mode(p_enable,p_ack);
+    if(!p_ack) status=2;
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_vendor_test_mode_cmd) i3c_vendor_test_mode_seq;
+
+class i3c_read_test_pattern_cmd extends i3c_service_item;
+  bit [6:0] p_addr;
+  int unsigned p_byte_count=4;
+  logic [31:0] p_pattern;
+  `uvm_object_utils_begin(i3c_read_test_pattern_cmd)
+    `uvm_field_int(p_addr,UVM_DEFAULT)
+    `uvm_field_int(p_byte_count,UVM_DEFAULT)
+    `uvm_field_int(p_pattern,UVM_DEFAULT)
+  `uvm_object_utils_end
+  function new(string name="i3c_read_test_pattern_cmd");
+    super.new(name);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.read_test_pattern(p_addr,p_byte_count,p_pattern,status);
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_read_test_pattern_cmd) i3c_read_test_pattern_seq;
+
 class i3c_assign_addresses_cmd extends i3c_service_item;
   `uvm_object_utils(i3c_assign_addresses_cmd)
   bit [6:0] p_addresses[$]; // input

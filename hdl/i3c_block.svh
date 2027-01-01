@@ -251,7 +251,7 @@ endtask
 task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
     input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status,
     input bit include_defining=0,input byte unsigned defining=0,input bit retry_target=0,
-    input mlane_sdr_capture lane_capture=null);
+    input mlane_sdr_capture lane_capture=null,input bit allow_controller_end=0);
   logic ack_level,tbit;
   bit broadcast_nack;
   logic [7:0] received;
@@ -293,13 +293,34 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
     scl=0;
     if($isunknown({received,tbit})) break;
     payload.push_back(received);
-    if(tbit===0) begin
+    if(tbit===0 || (allow_controller_end && i+1==maximum)) begin
       if(payload.size()>=minimum) status=0;
       break;
     end
   end
   stop_bus();
   if(status) payload.delete();
+endtask
+
+task automatic set_vendor_test_mode(input bit enable_test_mode,output bit ack);
+  payload_t mode_data;
+  ack=0;
+  if(rst_n!==1) return;
+  mode_data.push_back({7'b0,enable_test_mode});
+  ccc_write(ENTTM,7'h7e,mode_data,ack);
+endtask
+
+task automatic read_test_pattern(input address_t dest,input int unsigned byte_count,
+                                output logic [31:0] pattern,output int unsigned status);
+  logic [7:0] response[$];
+  pattern=0; status=1;
+  if(rst_n!==1 || !(byte_count inside {[1:4]}) || group_members.exists(dest)) return;
+  ccc_read_bytes(GETCAPS,dest,byte_count,byte_count,response,status,1,TESTPAT,0,null,1);
+  if(status) return;
+  foreach(response[i]) begin
+    pattern[31-8*i-:8]=response[i];
+    if(response[i]!==FIXED_TEST_PATTERN[31-8*i-:8]) status=6;
+  end
 endtask
 
 task automatic read_virtual_caps(input bit [6:0] dest,output virtual_caps_t caps,

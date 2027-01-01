@@ -93,6 +93,7 @@ package i3c_hdr_bt_pkg;
     if(opcode===MLANE_DIRECT)
       return !$isunknown(selector) && selector inside {ML_FORMATS,ML_HDR_BT,ML_GROUP_CAPS,ML_GROUP_REPORT};
     return selector===0 ||
+           (selector===TESTPAT && opcode===GETCAPS) ||
            (selector===ROLE_SELECTOR && opcode inside {GETSTATUS,GETMXDS,GETCAPS});
   endfunction
 
@@ -140,6 +141,7 @@ package i3c_hdr_bt_pkg;
         return wire_count==6?5:(wire_count==2?2:-1);
       end
       GETCAPS: begin
+        if(selector===TESTPAT) return wire_count==4?4:-1;
         if(selector===ROLE_SELECTOR) return wire_count==2?2:-1;
         return (wire_count inside {2,4})?wire_count:-1;
       end

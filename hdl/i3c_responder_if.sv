@@ -73,6 +73,10 @@ endfunction
   bit setaasa_enable=0;
   bit [47:0] pid;
   bit [7:0] bcr,dcr,ccc;
+  bit vendor_test_enable,test_pattern_enable,vendor_test_active;
+  bit [31:0] vendor_test_pid;
+  bit daa_pid_valid;
+  bit [47:0] daa_pid;
   bit bridge_enable;
   bit virtual_detect_enable,virtual_detect_flag;
   bridge_targets_t bridge_targets;
@@ -547,6 +551,7 @@ endfunction
       return getstatus_enable || controller_capable();
     if(command==GETCAPS && handoff_selector===8'h00) return 1;
     if(command==GETCAPS && handoff_selector===VTCAPS) return bridge_enable || routing_enable;
+    if(command==GETCAPS && handoff_selector===TESTPAT) return test_pattern_enable;
     if(!controller_capable() || handoff_selector!==ROLE_SELECTOR) return 0;
     case(command)
       GETSTATUS: return role_precr_enable;
@@ -558,6 +563,11 @@ endfunction
 
   function automatic bit [7:0] manager_bcr();
     return bcr | ((bridge_enable || routing_enable)?8'h10:8'h00);
+  endfunction
+
+  function automatic void apply_vendor_test_mode(input bit enabled);
+    if(enabled && !vendor_test_active) vendor_test_pid=$urandom();
+    vendor_test_active=enabled;
   endfunction
 
   function automatic packet virtual_capabilities(input bit [2:0] target_type);
@@ -757,7 +767,10 @@ endfunction
     status_selector=controller_capable() && role_precr_enable;
     capability_selector=controller_capable() &&
                          (role_capabilities_enable || controller_pass_back_enabled());
-    if(selector==ROLE_SELECTOR) begin
+    if(command==GETCAPS && selector==TESTPAT) begin
+      if(test_pattern_enable)
+        for(int i=3;i>=0;i--) response.data.push_back(FIXED_TEST_PATTERN[i*8+:8]);
+    end else if(selector==ROLE_SELECTOR) begin
       case(command)
         GETSTATUS: if(status_selector) begin
           response.data.push_back(role_status_vendor);
@@ -792,10 +805,11 @@ endfunction
                              group_capacity>=3?2'd3:group_capacity[1:0];
           response.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
           response.data.push_back({2'b00,advertised_groups,4'h2});
-          if(status_selector || capability_selector || bridge_enable || routing_enable ||
+          if(status_selector || capability_selector || bridge_enable || routing_enable || test_pattern_enable ||
              hdr_bt_crc32_enable || hdr_bt_ccc_enable || mlane_enabled)
             response.data.push_back({2'b0,hdr_bt_enable && hdr_bt_crc32_enable,
-                                     status_selector,capability_selector || bridge_enable || routing_enable,
+                                     status_selector,
+                                     capability_selector || bridge_enable || routing_enable || test_pattern_enable,
                                      2'b0,mlane_enabled});
           if(hdr_bt_enable && hdr_bt_ccc_enable) response.data.push_back(8'h08);
         end
@@ -911,7 +925,8 @@ endfunction
       virtual_direct=virtual_alias && direct_pending &&
                      ((h[0] && ccc==8'h8e) ||
                       (h[0] && ccc==GETCAPS &&
-                       (!handoff_selector_seen || handoff_selector inside {8'h00,VTCAPS})) ||
+                       (!handoff_selector_seen || handoff_selector inside {8'h00,VTCAPS} ||
+                        (handoff_selector===TESTPAT && test_pattern_enable))) ||
                       (target_reset_enable && ccc==RSTACT_DIRECT &&
                        rstact_direct_selector inside {8'h00,VIRTUAL_DETECT,VIRTUAL_INDICATION} &&
                        rstact_target_ack(h[0],1)));
@@ -982,7 +997,7 @@ endfunction
       end
       if(h==8'hfd && daa) begin
         bit [63:0] stream;
-        stream={pid,manager_bcr(),dcr};
+        stream={vendor_test_active?{pid[47:33],1'b1,vendor_test_pid}:pid,manager_bcr(),dcr};
         for(int i=63;i>=0;i--) begin
           sda_oe=!stream[i]; @(posedge scl);
           if(stream[i] && !sda) begin sda_oe=0; return; end
@@ -991,6 +1006,7 @@ endfunction
         sda_oe=0; read_byte(v); @(negedge scl);
         if((^v)===1 && legal_da(v[7:1]) && !route_by_address.exists(v[7:1])) begin
           dynamic_addr=v[7:1]; assigned=1; daa=0; sda_oe=1;
+          daa_pid=stream[63:16]; daa_pid_valid=1;
           @(posedge scl); @(negedge scl); sda_oe=0;
         end else q.code=2;
         q.data.push_back(v); notify_request(q); return;
@@ -1024,6 +1040,8 @@ endfunction
             if(q.meta==GETCAPS && handoff_selector_seen && handoff_selector===VTCAPS &&
                (virtual_manager || virtual_alias)) begin
               r=virtual_capabilities(virtual_type);
+            end else if(q.meta==GETCAPS && handoff_selector_seen && handoff_selector===TESTPAT) begin
+              r=read_target_information(GETCAPS,TESTPAT);
             end else if(virtual_alias && q.meta==8'h8e) begin
               r=new(); r.data.push_back(8'h10);
             end else if(virtual_alias && q.meta==GETCAPS) begin
@@ -1051,8 +1069,10 @@ endfunction
             end else if(q.meta==8'h91) begin
               r=new(); r.data.push_back({dynamic_addr,~^dynamic_addr});
             end else if(q.meta==8'h8d) begin
+              bit [47:0] reported_pid;
+              reported_pid=daa_pid_valid?daa_pid:pid;
               r=new();
-              for(int i=5;i>=0;i--) r.data.push_back(pid[i*8+:8]);
+              for(int i=5;i>=0;i--) r.data.push_back(reported_pid[i*8+:8]);
             end else if(q.meta inside {8'h8e,8'h8f}) begin
               r=read_target_information(q.meta[7:0]);
             end else if(length_limits_enable && q.meta inside {8'h8b,8'h8c}) begin
@@ -1151,6 +1171,7 @@ endfunction
               if(v==8'h07 && !assigned) daa=1;
               if(v==8'h06) begin
                 assigned=0; daa=0; group_addresses='0; hdr_bt_group_formats.delete();
+                daa_pid_valid=0;
                 clear_bridge_targets();
                 clear_routes();
               end
@@ -1236,6 +1257,11 @@ endfunction
             dynamic_addr=static_addr; assigned=1; daa=0;
           end
         end
+      end
+      if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]===ENTTM) begin
+        q.meta=ENTTM;
+        if(q.data.size()!=2 || !(q.data[1] inside {0,1})) q.code=2;
+        if(!q.code && vendor_test_enable) apply_vendor_test_mode(q.data[1][0]);
       end
       if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]==SETBUSCON) begin
         q.meta=SETBUSCON;
@@ -1504,6 +1530,7 @@ endfunction
       event_queue.delete();
       register_pointer=0;
       reset_length_limits();
+      vendor_test_active=0;
       active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT); timing_counter_overflow=0;
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
@@ -1512,6 +1539,7 @@ endfunction
       foreach(hdr_bt_group_formats[g]) hdr_bt_group_formats[g]=0;
       if(action==8'h02 || !peripheral_reset_keeps_address) begin
         assigned=0; dynamic_addr=0; group_addresses='0; hdr_bt_group_formats.delete();
+        daa_pid_valid=0;
         clear_bridge_targets();
         clear_routes();
       end
@@ -1572,6 +1600,7 @@ endfunction
       end
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
       virtual_detect_flag=0;
+      vendor_test_active=0; daa_pid_valid=0;
       target_reset_patterns=0; last_target_reset=0;
       role_offers_committed=0; last_role_response='x;
       role_stale=0; role_waiting_groups=0; role_processing_until=0; apply_activity_hint(0);
