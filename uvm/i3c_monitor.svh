@@ -11,6 +11,7 @@ class i3c_transfer extends uvm_sequence_item;
   logic [7:0] hdr_bt_format;
   logic [31:0] hdr_bt_command;
   bit hdr_bt_crc32,hdr_bt_target_clock;
+  int unsigned hdr_bt_delay_bytes;
   logic [15:0] command;
   logic [1:0] preambles[$];
   logic [1:0] parity[$];
@@ -320,6 +321,7 @@ class i3c_transfer extends uvm_sequence_item;
     hdr_bt_status=source.hdr_bt_status; hdr_bt_format=source.hdr_bt_format;
     hdr_bt_command=source.hdr_bt_command; hdr_bt_crc32=source.hdr_bt_crc32;
     hdr_bt_target_clock=source.hdr_bt_target_clock;
+    hdr_bt_delay_bytes=source.hdr_bt_delay_bytes;
     command=source.command;
     preambles=source.preambles;
     parity=source.parity;
@@ -353,7 +355,8 @@ class i3c_transfer extends uvm_sequence_item;
     if(hdr!==other.hdr || hdr_bt!=other.hdr_bt) return 0;
     if(hdr_bt && (hdr_bt_status!=other.hdr_bt_status || hdr_bt_format!==other.hdr_bt_format ||
        hdr_bt_command!==other.hdr_bt_command || hdr_bt_crc32!=other.hdr_bt_crc32 ||
-       hdr_bt_target_clock!=other.hdr_bt_target_clock)) return 0;
+       hdr_bt_target_clock!=other.hdr_bt_target_clock ||
+       hdr_bt_delay_bytes!=other.hdr_bt_delay_bytes)) return 0;
     if(command!==other.command) return 0;
     if(preambles!==other.preambles) return 0;
     if(parity!==other.parity) return 0;
@@ -448,6 +451,7 @@ class i3c_transfer extends uvm_sequence_item;
       recorder.record_field("hdr_bt_command",hdr_bt_command,$bits(hdr_bt_command),UVM_HEX);
       recorder.record_field("hdr_bt_crc32",hdr_bt_crc32,1,UVM_BIN);
       recorder.record_field("hdr_bt_target_clock",hdr_bt_target_clock,1,UVM_BIN);
+      recorder.record_field("hdr_bt_delay_bytes",hdr_bt_delay_bytes,32,UVM_DEC);
     end
     recorder.record_string("reason",reason);
   endfunction

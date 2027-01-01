@@ -6,7 +6,15 @@ Prepare the target with post_hdr_bt_read using its dynamic address, the full 32-
 
 Set allow_delay and optionally max_delay_bytes to control delay tolerance. A zero delay budget disables delays in the Header. After the configured number of consecutive delay bytes, the controller terminates at the next Transition_Control opportunity. The same mechanism terminates when the byte limit has already been reached and the target offers another block. If the last accepted block extends past the requested limit, the controller clocks and checks the complete block, returns only the requested prefix, and reports BT_READ_LIMIT. BT_TERMINATED indicates a CRC-verified early termination at a block boundary. The [MIPI clarification on dual-lane termination](https://www.mipi.org/hubfs/I3C-Resources/MIPI-I3C-v1-2-FAQs-public-edition.pdf#page=93) explains why the termination slot uses the sampled bus values for checksum input.
 
-Target notifications use the existing metadata 40000023h with write cleared for reads. Use the chain service to combine reads and writes in one HDR session. HDR-mode CCC scheduling remains open.
+Target notifications use the existing metadata 40000023h with write cleared for reads. Use the chain service to combine reads and writes in one HDR session.
+
+## Delay before successive Data Blocks
+
+Pass a `bt_block_delays_t` queue as the optional fifth argument to `post_hdr_bt_read`. Entry 0 schedules Delay bytes before the first Data Block, entry 1 before the second, and so on. An omitted entry schedules no delay. The existing `initial_delays` argument adds to entry 0. For example, `'{0,3,1}` schedules no delay before the first block, three Delay bytes before the second and one before the third. The target skips the schedule if the Header disallows delay. Both clock owners use the same schedule and CRC rules.
+
+Each opportunity allows up to 1024 Delay bytes. The target rejects an out-of-range schedule. The controller and passive decoder apply this limit independently to each run. The controller may set a smaller `max_delay_bytes` to request earlier termination. Accepted Delay bytes are excluded from CRC. If the controller terminates during a Delay byte, the terminated Transition_Control byte sampled from the bus is included in CRC and the remaining blocks are skipped. The passive transfer exposes `hdr_bt_delay_bytes` for the total number of accepted Delay bytes in a decoded message. Set `hdr_bt_max_edges` high enough for the expected delays and data.
+
+[MIPI I3C Basic v1.2, Data Block Delay](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=331) · [MIPI clarification](https://www.mipi.org/hubfs/I3C-Resources/MIPI-I3C-v1-2-FAQs-public-edition.pdf#page=90)
 
 ~~~systemverilog
 

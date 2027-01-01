@@ -3,8 +3,11 @@ package i3c_hdr_bt_pkg;
   timeunit 1ns; timeprecision 1ps;
   import i3c_topology_pkg::*;
 
+  localparam int unsigned BT_MAX_BLOCK_DELAY_BYTES=1024;
+
   typedef logic [7:0] bt_byte_t;
   typedef bt_byte_t bt_bytes_t[$];
+  typedef int unsigned bt_block_delays_t[$];
   typedef bt_bytes_t bt_ccc_payloads_t[$];
   typedef struct packed {
     logic [3:0] value;
@@ -350,12 +353,13 @@ package i3c_hdr_bt_pkg;
     bt_bytes_t incoming;
     logic [31:0] crc,received;
     int lanes,cursor;
+    int unsigned consecutive_delays;
     bit last_block;
     bt_byte_t control,verify_byte;
     payload.delete(); terminated=0; delay_bytes=0;
     if(!valid_hdr_bt_format(format)) return BT_BAD_ARGUMENT;
     if(!samples.size()) return BT_OK;
-    lanes=bt_data_lanes(format); cursor=0;
+    lanes=bt_data_lanes(format); cursor=0; consecutive_delays=0;
     crc=bt_crc_seed(header.crc32);
     while(!last_block && !terminated) begin
       int count;
@@ -374,9 +378,12 @@ package i3c_hdr_bt_pkg;
         if(control[4]) begin
           if(!header.read_en || header.disallow_delay) return BT_FRAMING;
           delay_bytes++;
+          consecutive_delays++;
+          if(consecutive_delays>BT_MAX_BLOCK_DELAY_BYTES) return BT_FRAMING;
           continue;
         end
       end
+      consecutive_delays=0;
       crc=bt_crc_byte(header.crc32,crc,control);
       count=last_block?2*(int'(control[7:4])+1):32;
       for(int i=0;i<32;i++) begin

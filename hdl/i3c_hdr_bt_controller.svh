@@ -257,6 +257,7 @@ task automatic receive_hdr_bt_read(input bt_header_t header,input octet_t format
   int unsigned transferred,delayed,consecutive_delays;
   bit last_block,terminated,verified,received_byte;
   payload.delete(); status=BT_OK;
+  transferred=0; consecutive_delays=0;
   lanes=bt_data_lanes(format);
   while(!last_block && !terminated) begin
     clock_hdr_bt_receive(lanes,BT_DATA_CONTROL,transferred>=max_bytes ||
@@ -270,7 +271,11 @@ task automatic receive_hdr_bt_read(input bt_header_t header,input octet_t format
     last_block=control[2];
     if(!last_block) begin
       if(control[7:5]!=0 || (control[4] && header.disallow_delay)) begin status=BT_FRAMING; return; end
-      if(control[4]) begin consecutive_delays++; continue; end
+      if(control[4]) begin
+        consecutive_delays++;
+        if(consecutive_delays>BT_MAX_BLOCK_DELAY_BYTES) begin status=BT_FRAMING; return; end
+        continue;
+      end
     end
     consecutive_delays=0;
     transferred+=last_block?2*(int'(control[7:4])+1):32;

@@ -41,14 +41,15 @@ endfunction
 
 function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
     input bt_header_t hdr_header,input logic [7:0] opcode,selector,output bt_bytes_t bytes_q,
-    output logic [7:0] selected_format,output bit terminated);
+    output logic [7:0] selected_format,output bit terminated,output int unsigned delay_bytes);
   localparam logic [7:0] formats[6]='{8'h00,8'h01,8'h03,8'h19,8'h1b,8'h3b};
   bt_status_t outcome,last_error;
   int unsigned matches_found;
   bit crc_error,common_body;
-  bytes_q.delete(); selected_format='x; terminated=0;
+  bytes_q.delete(); selected_format='x; terminated=0; delay_bytes=0;
   if(!body.size()) return BT_OK;
   common_body=hdr_header.address==7'h7e;
+  matches_found=0;
   last_error=BT_FRAMING;
   foreach(formats[i]) begin
     bt_bytes_t decoded;
@@ -63,6 +64,7 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
     if(status inside {BT_OK,BT_CRC_UNVERIFIED}) begin
       matches_found++;
       outcome=status; bytes_q=decoded; selected_format=formats[i]; terminated=was_terminated;
+      delay_bytes=delays;
     end
   end
   if(matches_found==1) begin
@@ -80,7 +82,7 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
     end
     return outcome;
   end
-  bytes_q.delete(); selected_format='x; terminated=0;
+  bytes_q.delete(); selected_format='x; terminated=0; delay_bytes=0;
   if(matches_found>1) return BT_FRAMING;
   return crc_error?BT_BAD_CRC:last_error;
 endfunction
@@ -147,7 +149,7 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
       else begin
         bit terminated;
         status=decode_hdr_bt_body(body,hdr_header,opcode,defining_byte,payload,
-                                  item.hdr_bt_format,terminated);
+                                  item.hdr_bt_format,terminated,item.hdr_bt_delay_bytes);
         item.terminated=terminated;
         item.has_crc=body.size()!=0 && (status inside {BT_OK,BT_CRC_UNVERIFIED,BT_BAD_CRC});
         foreach(payload[i]) item.words.push_back({24'b0,payload[i]});

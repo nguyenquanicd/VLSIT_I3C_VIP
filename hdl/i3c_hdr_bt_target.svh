@@ -5,13 +5,20 @@ function automatic policy_key_t hdr_bt_read_key(input address_t address,input lo
 endfunction
 
 function automatic bit post_hdr_bt_read(input address_t address,input logic [31:0] command,
-                                        const ref bt_bytes_t data,input int unsigned initial_delays=0);
+    const ref bt_bytes_t data,input int unsigned initial_delays=0,
+    input bt_block_delays_t block_delays={});
   packet response;
   if(!legal_da(address) || $isunknown(command) || !data.size() ||
-     data.size()%2 || data.size()>hdr_bt_max_bytes) return 0;
+     data.size()%2 || data.size()>hdr_bt_max_bytes || $isunknown(initial_delays) ||
+     initial_delays>BT_MAX_BLOCK_DELAY_BYTES || block_delays.size()>(data.size()+31)/32) return 0;
+  foreach(block_delays[i]) begin
+    if($isunknown(block_delays[i]) || block_delays[i]>BT_MAX_BLOCK_DELAY_BYTES) return 0;
+  end
+  if(block_delays.size() && block_delays[0]>BT_MAX_BLOCK_DELAY_BYTES-initial_delays) return 0;
   foreach(data[i]) if($isunknown(data[i])) return 0;
   response=new();
   response.delay_cycles=initial_delays;
+  response.hdr_bt_block_delays=block_delays;
   foreach(data[i]) response.data.push_back(data[i]);
   post_key(hdr_bt_read_key(address,command),response);
   return 1;
@@ -271,18 +278,23 @@ task automatic hdr_bt_read_target(input bt_header_t header,input octet_t format,
   wire_size=logical_size+(logical_size%2);
   lanes=bt_data_lanes(format); crc=bt_crc_seed(header.crc32);
   #(hdr_bt_response_delay);
-  if(!header.disallow_delay) repeat(response.delay_cycles) begin
-    control=bt_data_control(0,1,0);
-    send_hdr_bt_target_byte(control,lanes,BT_DATA_CONTROL,0,observed);
-    if($isunknown(observed) || !observed[0]) begin status=BT_FRAMING; return; end
-    if(!observed[1]) begin
-      terminated=1;
-      crc=bt_crc_byte(header.crc32,crc,observed);
-      break;
-    end
-  end
   for(int offset=0;offset<wire_size && !terminated;offset+=32) begin
-    int count;
+    int count,block_index;
+    int unsigned delays;
+    block_index=offset/32;
+    delays=(block_index==0)?response.delay_cycles:0;
+    if(block_index<response.hdr_bt_block_delays.size()) delays+=response.hdr_bt_block_delays[block_index];
+    if(!header.disallow_delay) repeat(delays) begin
+      control=bt_data_control(0,1,0);
+      send_hdr_bt_target_byte(control,lanes,BT_DATA_CONTROL,0,observed);
+      if($isunknown(observed) || !observed[0]) begin status=BT_FRAMING; return; end
+      if(!observed[1]) begin
+        terminated=1;
+        crc=bt_crc_byte(header.crc32,crc,observed);
+        break;
+      end
+    end
+    if(terminated) break;
     count=wire_size-offset;
     if(count>32) count=32;
     control=bt_data_control(offset+count==wire_size,0,count);
