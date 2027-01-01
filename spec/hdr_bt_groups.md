@@ -4,7 +4,7 @@ Use hdr_bt_ccc with SETGRPA (9Bh) and one group-address byte per distinct dynami
 
 A directed RSTGRPA (9Ch) to a group's address removes the group. The same command to a dynamic address removes that target's memberships. Broadcast RSTGRPA (2Ch) removes known groups and checks HDR-BT CCC support on their cached members before transmission. Both forms use zero data bytes. Broadcast and group acknowledgement levels are aggregate. The controller cache records the expected membership changes for accepted hardware operations. Reconcile it with the actual bus inventory if the responder set is uncertain. See the [MIPI Group Address command formats](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=155).
 
-Supply a following HDR-BT write to a newly assigned group to send data without an intermediate exit. Before entering HDR the controller checks the projected recipients against their supported lane formats. A successful group operation updates the active cache. A failure keeps the accepted prefix and aborts the dependent chain. The passive UVM monitor continues to suspend SDR decoding during HDR-BT. Responder notifications expose the group CCC status.
+Supply a following HDR-BT write to a newly assigned group to send data without an intermediate exit. Before entering HDR the controller checks the projected recipients against their supported lane formats. A successful group operation updates the active cache. A failure keeps the accepted prefix and aborts the dependent chain. With HDR-BT decoding enabled the passive monitor tracks observed group CCC effects. Responder notifications also expose the group CCC status.
 
 ~~~systemverilog
 
@@ -34,3 +34,7 @@ Supply a following HDR-BT write to a newly assigned group to send data without a
 ~~~
 
 Runtime qualification remains NOT_RUN.
+
+## Passive HDR-BT and group inventory
+
+See [Passive HDR-BT monitoring and group inventory](hdr_bt_monitor.md). Runtime qualification remains NOT_RUN.

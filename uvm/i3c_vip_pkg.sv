@@ -1,6 +1,7 @@
 package i3c_vip_pkg;
   timeunit 1ns; timeprecision 1ps;
   import uvm_pkg::*;
+  import i3c_hdr_bt_pkg::*;
   `include "uvm_macros.svh"
   `include "i3c_item.svh"
   `include "i3c_cfg.svh"

@@ -5,7 +5,11 @@ class i3c_transfer extends uvm_sequence_item;
   bit aborted_by_reset,malformed;
   longint unsigned start_cycle;
   logic [31:0] words[$];
-  bit hdr;
+  bit hdr,hdr_bt;
+  bt_status_t hdr_bt_status;
+  logic [7:0] hdr_bt_format;
+  logic [31:0] hdr_bt_command;
+  bit hdr_bt_crc32,hdr_bt_target_clock;
   logic [15:0] command;
   logic [1:0] preambles[$];
   logic [1:0] parity[$];
@@ -107,7 +111,10 @@ class i3c_transfer extends uvm_sequence_item;
     reset_targets=source.reset_targets;
     assigned_group=source.assigned_group;
     words=source.words;
-    hdr=source.hdr;
+    hdr=source.hdr; hdr_bt=source.hdr_bt;
+    hdr_bt_status=source.hdr_bt_status; hdr_bt_format=source.hdr_bt_format;
+    hdr_bt_command=source.hdr_bt_command; hdr_bt_crc32=source.hdr_bt_crc32;
+    hdr_bt_target_clock=source.hdr_bt_target_clock;
     command=source.command;
     preambles=source.preambles;
     parity=source.parity;
@@ -138,7 +145,10 @@ class i3c_transfer extends uvm_sequence_item;
        observed_group_members!=other.observed_group_members || reset_targets!=other.reset_targets ||
        assigned_group!==other.assigned_group) return 0;
     if(words!==other.words) return 0;
-    if(hdr!==other.hdr) return 0;
+    if(hdr!==other.hdr || hdr_bt!=other.hdr_bt) return 0;
+    if(hdr_bt && (hdr_bt_status!=other.hdr_bt_status || hdr_bt_format!==other.hdr_bt_format ||
+       hdr_bt_command!==other.hdr_bt_command || hdr_bt_crc32!=other.hdr_bt_crc32 ||
+       hdr_bt_target_clock!=other.hdr_bt_target_clock)) return 0;
     if(command!==other.command) return 0;
     if(preambles!==other.preambles) return 0;
     if(parity!==other.parity) return 0;
@@ -184,6 +194,9 @@ class i3c_transfer extends uvm_sequence_item;
     text={text,$sformatf(" repeated_end=%0h",repeated_end)};
     text={text,$sformatf(" ten_bit=%0h",ten_bit)};
     text={text,$sformatf(" segment=%0h",segment)};
+    if(hdr_bt)
+      text={text,$sformatf(" hdr_bt status=%s format=%h command=%h",
+                          hdr_bt_status.name(),hdr_bt_format,hdr_bt_command)};
     if(group_addressed)
       text={text,$sformatf(" group_members=%032h",observed_group_members)};
     if(!$isunknown(assigned_group))
@@ -224,6 +237,13 @@ class i3c_transfer extends uvm_sequence_item;
     recorder.record_field("assigned_group",assigned_group,$bits(assigned_group),UVM_HEX);
     recorder.record_field("target_reset_pattern",target_reset_pattern,$bits(target_reset_pattern),UVM_BIN);
     recorder.record_field("reset_targets",reset_targets,$bits(reset_targets),UVM_HEX);
+    if(hdr_bt) begin
+      recorder.record_string("hdr_bt_status",hdr_bt_status.name());
+      recorder.record_field("hdr_bt_format",hdr_bt_format,$bits(hdr_bt_format),UVM_HEX);
+      recorder.record_field("hdr_bt_command",hdr_bt_command,$bits(hdr_bt_command),UVM_HEX);
+      recorder.record_field("hdr_bt_crc32",hdr_bt_crc32,1,UVM_BIN);
+      recorder.record_field("hdr_bt_target_clock",hdr_bt_target_clock,1,UVM_BIN);
+    end
     recorder.record_string("reason",reason);
   endfunction
   function new(string name="i3c_transfer");
@@ -313,6 +333,7 @@ class i3c_monitor extends uvm_monitor;
     da_t addr,dest;
     binding_t entry;
     if(item.aborted_by_reset || item.target_reset_pattern) return;
+    if(item.hdr_bt) begin track_hdr_bt_groups(item); return; end
     if(item.hdr) begin
       if(!$isunknown(item.address)) tag_group(item,item.address[6:0]);
       return;
@@ -539,6 +560,7 @@ class i3c_monitor extends uvm_monitor;
     fork
       collect_samples();
       watch_target_reset();
+      if(cfg.decode_hdr_bt) watch_hdr_bt();
     join
   endtask
 
@@ -720,12 +742,15 @@ class i3c_monitor extends uvm_monitor;
     end
   endtask
 
+  `include "i3c_hdr_bt_monitor.svh"
+
   function void decode_step(i3c_sample p);
 
     bit start_seen,stop_seen,rise;
     logic value;
     if(observed_reset_suffix) return;
     if(bt_mode) begin
+      if(cfg.decode_hdr_bt) return;
       if(p.scl!==last_scl) exit_drops=0;
       else if(p.scl===0 && last_sda===1 && p.sda_in===0) exit_drops++;
       last_scl=p.scl; last_sda=p.sda_in;

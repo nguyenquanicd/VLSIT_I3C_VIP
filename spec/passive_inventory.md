@@ -29,3 +29,7 @@ See [Track I3C group addressing and target reset on the passive bus](passive_gro
 ## Secondary controller topology
 
 See [Exchange I3C target and group topology with secondary controllers](secondary_topology.md). Runtime qualification remains NOT_RUN.
+
+## Passive HDR-BT and group inventory
+
+See [Passive HDR-BT monitoring and group inventory](hdr_bt_monitor.md). Runtime qualification remains NOT_RUN.

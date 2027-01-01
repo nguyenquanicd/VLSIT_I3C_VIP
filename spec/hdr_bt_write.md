@@ -4,7 +4,7 @@ Use hdr_bt_write with a dynamic address or a group already assigned by the contr
 
 Enable hdr_bt_enable on the responder and enable hdr_bt_crc32_enable if it should accept CRC-32. Wire SDA0 through the existing resolved bus and use hdr_bt_sda_in and the controller's hdr_bt_sda_out and hdr_bt_sda_oe for lanes 1 through 3. The receiver drives the header ACK and CRC verification slots on SDA0. Use a response delay smaller than the reference half period and longer than the controller's modeled release time. Keep exclusive controller ownership for the entire call.
 
-Pass an even number of payload bytes. An empty payload uses the Header followed by HDR Exit and STOP. The responder checks the checksum before verifying the CRC Block. If another receiver terminates at a Data Block transition, the controller skips that Data Block and transmits a terminated CRC Block for the bytes actually sent. The result reports the number of payload bytes clocked, the aggregate CRC verification level and, if seen, termination. For group writes, an aggregate low does not establish acceptance by every member. A responder packet with metadata 40000023h reports the command in id, selected format and CRC width in side, and transfer status in code. The SDR monitor suspends frame decoding during HDR-BT and resumes at HDR Exit.
+Pass an even number of payload bytes. An empty payload uses the Header followed by HDR Exit and STOP. The responder checks the checksum before verifying the CRC Block. If another receiver terminates at a Data Block transition, the controller skips that Data Block and transmits a terminated CRC Block for the bytes actually sent. The result reports the number of payload bytes clocked, the aggregate CRC verification level and, if seen, termination. For group writes, an aggregate low does not establish acceptance by every member. A responder packet with metadata 40000023h reports the command in id, selected format and CRC width in side, and transfer status in code. The passive monitor can decode HDR-BT before resuming SDR at HDR Exit.
 
 Use the resolved-pins adapter with a free-running reference clock and an exit hold of at least 32 ns. The single-write service submits one message. Use the chain service for multiple messages with controller-driven SCL.
 
@@ -60,3 +60,7 @@ See [Chain I3C HDR-BT reads and writes through HDR Restart](hdr_bt_chain.md). Ru
 ## HDR-BT target-driven SCL
 
 See [HDR-BT reads with target-driven SCL](hdr_bt_target_clock.md). Runtime qualification remains NOT_RUN.
+
+## Passive HDR-BT and group inventory
+
+See [Passive HDR-BT monitoring and group inventory](hdr_bt_monitor.md). Runtime qualification remains NOT_RUN.

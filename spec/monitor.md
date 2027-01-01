@@ -83,3 +83,7 @@ See [Negotiate I3C secondary readiness and controller handoff delay](handoff_pre
 ## Managed HDR-BT writes
 
 See [Drive I3C HDR-BT writes from mode entry through target CRC acknowledgement](hdr_bt_write.md). Runtime qualification remains NOT_RUN.
+
+## Passive HDR-BT and group inventory
+
+See [Passive HDR-BT monitoring and group inventory](hdr_bt_monitor.md). Runtime qualification remains NOT_RUN.

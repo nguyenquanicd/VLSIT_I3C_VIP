@@ -196,3 +196,7 @@ See [HDR-BT event and read-limit commands](spec/hdr_bt_event_limits.md). Runtime
 ## Group membership in HDR-BT
 
 See [Group membership in HDR-BT](spec/hdr_bt_groups.md). Runtime qualification remains NOT_RUN.
+
+## Passive HDR-BT and group inventory
+
+See [Passive HDR-BT monitoring and group inventory](spec/hdr_bt_monitor.md). Runtime qualification remains NOT_RUN.
