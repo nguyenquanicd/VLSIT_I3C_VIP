@@ -6,7 +6,7 @@ The controller sends ENTHDR3 once, then sends an HDR Restart Pattern between mes
 
 The result queue contains the completed prefix in submission order, with a status, read bytes, and write-byte count per message. NACK, verified early termination and a read limit allow the next message to proceed. If all messages are processed, the chain returns the first of those results or BT_OK. A framing error, invalid checksum or unverified CRC ends the chain and its status takes precedence. Timeout and reset interrupt the chain. On a timeout during a message the result queue retains the earlier completed entries.
 
-The same chain engine serves the single-message hdr_bt_read and hdr_bt_write APIs. The target emits its packet once per accepted message at the following Restart or Exit boundary. This service supports generic HDR-BT traffic with SCL ownership selected per read. HDR-mode CCC flows remain open.
+The same chain engine serves the single-message hdr_bt_read and hdr_bt_write APIs. The target emits its packet once per accepted message at the following Restart or Exit boundary. This service supports generic HDR-BT traffic with SCL ownership selected per read. See the HDR-BT CCC service for the supported command subset.
 
 ~~~systemverilog
 
@@ -40,3 +40,7 @@ Runtime qualification remains NOT_RUN.
 ## HDR-BT target-driven SCL
 
 See [HDR-BT reads with target-driven SCL](hdr_bt_target_clock.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT Common Command Codes
+
+See [HDR-BT Common Command Codes](hdr_bt_ccc.md). Runtime qualification remains NOT_RUN.

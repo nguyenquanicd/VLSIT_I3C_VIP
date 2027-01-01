@@ -90,7 +90,7 @@ task automatic hdr_bt_exit_bus(input time hold_time);
 endtask
 
 task automatic check_hdr_bt_capability(input bt_header_t header,input octet_t format,
-                                 output bt_status_t status);
+                                 output bt_status_t status,input bit require_ccc=0);
   bit [127:0] recipients;
   status=BT_CAPABILITY;
   recipients='0;
@@ -101,7 +101,7 @@ task automatic check_hdr_bt_capability(input bt_header_t header,input octet_t fo
     logic [7:0] caps[$];
     int unsigned rc;
     ccc_read_bytes(GETCAPS,i[6:0],2,4,caps,rc,0,0,1);
-    if(rc || !caps[0][3]) return;
+    if(rc || !caps[0][3] || (require_ccc && (caps.size()<4 || !caps[3][3]))) return;
     if(header.crc32 && (caps.size()<3 || !caps[2][5])) return;
     begin
       bit separate;
@@ -273,6 +273,12 @@ task automatic execute_hdr_bt_message(input bt_message_t request,
   cursor=0;
   result.status=bt_decode_header(samples,cursor,request.format,
                                  group_members.exists(request.header.address),observed);
+  // The Direct CCC termination marker is deliberately left unacknowledged.
+  if(request.header.address==7'h7e && request.header.read_en) begin
+    if(result.status==BT_NACK) result.status=BT_OK;
+    else if(result.status==BT_OK) result.status=BT_FRAMING;
+    return;
+  end
   if(result.status!=BT_OK) return;
   if(request.header.read_en)
     receive_hdr_bt_read(request.header,request.format,request.max_read_bytes,
@@ -282,7 +288,8 @@ task automatic execute_hdr_bt_message(input bt_message_t request,
 endtask
 
 task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycle_budget,
-    input time pattern_hold,output bt_message_results_t results,output bt_status_t status);
+    input time pattern_hold,output bt_message_results_t results,output bt_status_t status,
+    input bit ccc_mode=0);
   bit entered,finished,acked;
   bt_status_t overall;
   results.delete(); status=BT_BAD_ARGUMENT; overall=BT_OK;
@@ -292,11 +299,11 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
     bt_message_t request;
     request=messages[i];
     if(!valid_hdr_bt_format(request.format) || request.format[7:3]!=messages[0].format[7:3] ||
-       request.header.ccc_continue ||
+       (request.header.ccc_continue && !ccc_mode) ||
        (request.header.target_clock && (!hdr_bt_resolved_clock || !hdr_bt_clock_timeout)) ||
-       !legal_da(request.header.address) ||
+       !(legal_da(request.header.address) || (ccc_mode && request.header.address==7'h7e)) ||
        !bt_valid_header(request.header,group_members.exists(request.header.address))) return;
-    if(request.header.read_en) begin
+    if(request.header.read_en && request.header.address!=7'h7e) begin
       if(!request.max_read_bytes || request.max_read_bytes%2 || request.write_bytes.size() ||
          (!request.header.disallow_delay && !request.max_delay_bytes)) return;
     end else begin
@@ -312,7 +319,9 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
         const octet_t enter_bt=8'h23;
         status=BT_OK;
         foreach(messages[i]) begin
-          check_hdr_bt_capability(messages[i].header,messages[i].format,status);
+          if(messages[i].header.address==7'h7e) continue;
+          check_hdr_bt_capability(messages[i].header,messages[i].format,status,
+                                 messages[i].header.ccc_continue);
           if(status!=BT_OK) break;
         end
         if(status==BT_OK) begin
@@ -328,6 +337,9 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
               execute_hdr_bt_message(messages[i],result);
               results.push_back(result);
               status=result.status;
+              if(status==BT_NACK && ccc_mode && messages[i].header.address==7'h7e) begin
+                overall=BT_NACK; break;
+              end
               if(status inside {BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) begin
                 if(overall==BT_OK) overall=status;
               end else if(status!=BT_OK) break;
@@ -394,4 +406,53 @@ task automatic hdr_bt_read(input address_t address,input octet_t format,
   int unsigned ignored;
   run_hdr_bt_message(address,format,command,crc32,1,allow_delay && max_delay_bytes!=0,{},
                      max_bytes,cycle_budget,max_delay_bytes,exit_hold,payload,ignored,status);
+endtask
+
+// ENTASx, SETMWL and GETMWL use the same Indicator and Selector transport.
+task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoints_t endpoints,
+    input bt_messages_t following,input int unsigned cycle_budget,input time pattern_hold,
+    output bt_message_results_t results,output bt_status_t status);
+  bt_message_t msg;
+  bt_messages_t wire_messages;
+  results.delete(); status=BT_BAD_ARGUMENT;
+  if(!bt_supports_ccc(opcode) || !valid_hdr_bt_format(coding_format) || !endpoints.size()) return;
+  if(!opcode[7] && (endpoints.size()!=1 || endpoints[0].address!=7'h7e)) return;
+  if(opcode[7]) foreach(endpoints[i]) begin
+    if(!legal_da(endpoints[i].address) || !valid_hdr_bt_format(endpoints[i].format) ||
+       endpoints[i].format[7:3]!=coding_format[7:3] ||
+       (opcode==8'h8b && group_members.exists(endpoints[i].address))) return;
+  end
+  foreach(following[i])
+    if(following[i].header.ccc_continue || following[i].header.address==7'h7e) return;
+  msg.header='0;
+  msg.header.address=7'h7e; msg.header.command={24'b0,opcode};
+  msg.format=common_hdr_bt_format(coding_format);
+  if(opcode==8'h09) begin
+    if($isunknown(endpoints[0].max_write_length) || !endpoints[0].max_write_length) return;
+    msg.write_bytes={endpoints[0].max_write_length[15:8],endpoints[0].max_write_length[7:0]};
+  end
+  wire_messages.push_back(msg);
+  if(opcode[7]) begin
+    foreach(endpoints[i]) begin
+      msg.header='0;
+      msg.header.address=endpoints[i].address; msg.header.ccc_continue=1;
+      msg.format=endpoints[i].format; msg.write_bytes.delete();
+      if(opcode==8'h89) begin
+        if($isunknown(endpoints[i].max_write_length) || !endpoints[i].max_write_length) return;
+        msg.write_bytes={endpoints[i].max_write_length[15:8],endpoints[i].max_write_length[7:0]};
+      end
+      if(opcode==8'h8b) begin
+        msg.header.read_en=1; msg.header.disallow_delay=1; msg.max_read_bytes=2;
+      end
+      wire_messages.push_back(msg);
+    end
+    if(following.size()) begin
+      msg.header='0; msg.header.address=7'h7e; msg.header.read_en=1; msg.header.disallow_delay=1;
+      msg.format=common_hdr_bt_format(coding_format);
+      msg.write_bytes.delete(); msg.max_read_bytes=0;
+      wire_messages.push_back(msg);
+    end
+  end
+  foreach(following[i]) wire_messages.push_back(following[i]);
+  hdr_bt_chain(wire_messages,cycle_budget,pattern_hold,results,status,1);
 endtask

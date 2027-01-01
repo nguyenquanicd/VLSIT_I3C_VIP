@@ -32,7 +32,7 @@ interface i3c_responder_if  (
   import i3c_hdr_bt_pkg::*;
   wire [3:1] hdr_bt_sda_in;
   logic [3:1] hdr_bt_sda_out,hdr_bt_sda_oe=0;
-  bit hdr_bt_enable,hdr_bt_crc32_enable;
+  bit hdr_bt_enable,hdr_bt_crc32_enable,hdr_bt_ccc_enable;
   time hdr_bt_response_delay=2ps;
   bit hdr_bt_target_clock_enable;
   logic hdr_bt_scl_out,hdr_bt_scl_oe=0;
@@ -722,8 +722,9 @@ endfunction
                 (role_capabilities_enable || role_precr_enable || controller_pass_back_enabled());
               r.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
               r.data.push_back({2'b00,advertised,4'h2});
-              if(role_selectors || hdr_bt_crc32_enable)
+              if(role_selectors || hdr_bt_crc32_enable || hdr_bt_ccc_enable)
                 r.data.push_back({2'b0,hdr_bt_enable && hdr_bt_crc32_enable,role_selectors,4'b0});
+              if(hdr_bt_enable && hdr_bt_ccc_enable) r.data.push_back(8'h08);
             end else if(q.meta==GETMXDS && controller_capable()) begin
               r=new();
               r.data.push_back({4'd12,role_delay_enable,3'b0});

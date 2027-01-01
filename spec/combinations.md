@@ -132,3 +132,7 @@ See [Chain I3C HDR-BT reads and writes through HDR Restart](hdr_bt_chain.md). Ru
 ## HDR-BT target-driven SCL
 
 See [HDR-BT reads with target-driven SCL](hdr_bt_target_clock.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT Common Command Codes
+
+See [HDR-BT Common Command Codes](hdr_bt_ccc.md). Runtime qualification remains NOT_RUN.

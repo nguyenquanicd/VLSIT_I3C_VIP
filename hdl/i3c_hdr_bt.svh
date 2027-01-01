@@ -29,6 +29,16 @@ package i3c_hdr_bt_pkg;
     int unsigned max_read_bytes,max_delay_bytes;
   } bt_message_t;
   typedef bt_message_t bt_messages_t[$];
+  typedef struct {
+    address_t address;
+    octet_t format;
+    logic [15:0] max_write_length;
+  } bt_ccc_endpoint_t;
+  typedef bt_ccc_endpoint_t bt_ccc_endpoints_t[$];
+
+  function automatic bit bt_supports_ccc(input octet_t opcode);
+    return opcode inside {[8'h02:8'h05], [8'h82:8'h85], 8'h09,8'h89,8'h8b};
+  endfunction
 
   typedef struct {
     bt_status_t status;

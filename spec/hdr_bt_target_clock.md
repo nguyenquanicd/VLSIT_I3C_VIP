@@ -4,7 +4,7 @@ Use a resolved SCL net. Enable hdr_bt_resolved_clock on the host and hdr_bt_targ
 
 Set header.target_clock on an HDR-BT read entry and pass it to hdr_bt_chain. The selected target overlaps the high SCL drive after Park1, asserts SDA0 ACK, and provides the first falling edge. The host still provides the SDA bits for the rest of the Header. The target then drives its data lanes and SCL. At the first rising edge of Transition_Verify the host resumes the high SCL drive and the target releases it before the verification falling edge. See the [MIPI header handoff clarification](https://www.mipi.org/hubfs/I3C-Resources/MIPI-I3C-v1-2-FAQs-public-edition.pdf#page=95) and the [CRC handoff clarification](https://www.mipi.org/hubfs/I3C-Resources/MIPI-I3C-v1-2-FAQs-public-edition.pdf#page=88).
 
-A target without clock support NACKs the clock request. Missing edges return BT_CLOCK_TIMEOUT and the host performs HDR exit recovery. Controller-driven messages can share the same chain. A target-clock read still requires a staged reply. The HDR-mode CCC transport remains open.
+A target without clock support NACKs the clock request. Missing edges return BT_CLOCK_TIMEOUT and the host performs HDR exit recovery. Controller-driven messages can share the same chain. A target-clock read still requires a staged reply. The HDR-BT CCC service documents the supported command subset.
 
 ~~~systemverilog
 
@@ -43,3 +43,7 @@ A target without clock support NACKs the clock request. Missing edges return BT_
 ~~~
 
 Runtime qualification remains NOT_RUN.
+
+## HDR-BT Common Command Codes
+
+See [HDR-BT Common Command Codes](hdr_bt_ccc.md). Runtime qualification remains NOT_RUN.
