@@ -306,7 +306,7 @@ endfunction
     max_ibi_length=reset_mibi;
   endfunction
   typedef struct {
-    bit hot,role_request,timed,pending_read,pending_hdr_bt,pending_hdr_ddr;
+    bit hot,role_request,timed,pending_read,pending_reminder,pending_hdr_bt,pending_hdr_ddr;
     logic [31:0] pending_command;
     int unsigned timing_epoch;
     realtime event_ns;
@@ -319,7 +319,7 @@ endfunction
   bit pending_read_hdr_bt,pending_read_hdr_ddr;
   logic [31:0] pending_read_command;
   octet_t pending_read_mdb;
-  byte unsigned pending_read_data[$];
+  byte unsigned pending_read_data[$],pending_read_ibi[$];
 
   function automatic void clear_pending_read();
     pending_read_active=0;
@@ -327,6 +327,9 @@ endfunction
     pending_read_hdr_ddr=0;
     pending_read_command=0;
     pending_read_data.delete();
+    pending_read_ibi.delete();
+    for(int i=event_queue.size()-1;i>=0;i--)
+      if(event_queue[i].pending_reminder) event_queue.delete(i);
   endfunction
 
   function automatic packet take_pending_read();
@@ -1412,7 +1415,7 @@ endfunction
                                      input int unsigned retries=0);
     event_request_t e;
     if((hot && payload.size()) || hot==assigned) return 0;
-    e.hot=hot; e.role_request=0; e.timed=0; e.pending_read=0;
+    e.hot=hot; e.role_request=0; e.timed=0; e.pending_read=0; e.pending_reminder=0;
     e.payload=payload; e.retries=retries; e.attempts=0;
     event_queue.push_back(e); return 1;
   endfunction
@@ -1431,7 +1434,7 @@ endfunction
        (length_limits_enable && (data.size()>max_read_length ||
                                  (max_ibi_length && context_bytes.size()+1>max_ibi_length)))) return 0;
     foreach(event_queue[i]) if(event_queue[i].pending_read) return 0;
-    e.hot=0; e.role_request=0; e.timed=0; e.pending_read=1;
+    e.hot=0; e.role_request=0; e.timed=0; e.pending_read=1; e.pending_reminder=0;
     e.pending_hdr_bt=use_hdr_bt;
     e.pending_hdr_ddr=use_hdr_ddr;
     e.pending_command=hdr_command;
@@ -1440,6 +1443,19 @@ endfunction
     e.read_bytes=data;
     e.retries=retries; e.attempts=0;
     event_queue.push_back(e);
+    return 1;
+  endfunction
+
+  function automatic bit queue_pending_read_reminder(input int unsigned retries=0);
+    event_request_t reminder;
+    if(rst_n!==1 || !assigned || !legal_da(dynamic_addr) || !bcr[2] ||
+       !pending_read_active || !pending_read_notifications_enabled) return 0;
+    foreach(event_queue[i]) if(event_queue[i].pending_read || event_queue[i].pending_reminder) return 0;
+    reminder.hot=0; reminder.role_request=0; reminder.timed=0;
+    reminder.pending_read=0; reminder.pending_reminder=1;
+    reminder.payload=pending_read_ibi;
+    reminder.attempts=0; reminder.retries=retries;
+    event_queue.push_back(reminder);
     return 1;
   endfunction
 
@@ -1452,7 +1468,8 @@ endfunction
       input byte unsigned application_data[$],input int unsigned retries=0);
     event_request_t e;
     if(rst_n!==1 || !assigned || !legal_da(dynamic_addr) || !mode0_ibi_available()) return 0;
-    e.hot=0; e.role_request=0; e.timed=1; e.pending_read=0; e.retries=retries; e.attempts=0;
+    e.hot=0; e.role_request=0; e.timed=1; e.pending_read=0; e.pending_reminder=0;
+    e.retries=retries; e.attempts=0;
     e.event_ns=$realtime;
     e.timing_epoch=timing_mode_epoch;
     e.payload.push_back({3'b100,event_code});
@@ -1465,7 +1482,8 @@ endfunction
   function automatic bit queue_role_request(input int unsigned retries=0);
     event_request_t e;
     if(!assigned || !controller_capable() || !legal_da(dynamic_addr)) return 0;
-    e.hot=0; e.role_request=1; e.timed=0; e.pending_read=0; e.retries=retries; e.attempts=0;
+    e.hot=0; e.role_request=1; e.timed=0; e.pending_read=0; e.pending_reminder=0;
+    e.retries=retries; e.attempts=0;
     event_queue.push_back(e); return 1;
   endfunction
 
@@ -1483,6 +1501,8 @@ endfunction
       @(posedge clk);
       while(event_queue.size() && (event_queue[0].hot==assigned ||
             (event_queue[0].pending_read && !pending_read_notifications_enabled) ||
+            (event_queue[0].pending_reminder &&
+             (!pending_read_notifications_enabled || !pending_read_active)) ||
             (event_queue[0].timed && (!mode0_ibi_available() ||
              event_queue[0].timing_epoch!=timing_mode_epoch))))
         void'(event_queue.pop_front());
@@ -1546,6 +1566,7 @@ endfunction
             pending_read_command=e.pending_command;
             pending_read_mdb=e.payload[0];
             pending_read_data=e.read_bytes;
+            pending_read_ibi=e.payload;
           end
           if(e.timed && i==0) begin
             real tc2;

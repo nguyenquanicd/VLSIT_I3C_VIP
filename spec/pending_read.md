@@ -10,6 +10,12 @@ On the Controller, call `receive_pending_read` with a mask of negotiated Targets
 
 Controller status 8 means an accepted IBI carried a different MDB group. An IBI context truncated by the capture limit still arms the read obligation and sets `context_truncated`. If the MDB is valid and a later IBI sample is corrupt, the Controller keeps the notice and reports IBI status 5. The fetch reports status 4 if its read limit cuts off a payload with more data. The passive `get_pending_read_notice` accessor decodes a transaction already identified as a target-initiated IBI.
 
+## Reminder IBIs
+
+After the first IBI has been accepted and before its data has been fetched, call `queue_pending_read_reminder(retries)` to resend the same MDB and context bytes. The bench decides when to request the reminder. Only one reminder can be queued at a time. Ordinary IBI enable and retry rules still apply. An accepted or rejected reminder leaves the original data and selected read mode in place. Fetching the data cancels any queued reminder.
+
+For a Controller that collects IBIs before fetching, create a `pending_read_tracker` and pass it as the optional last argument of `receive_pending_read`. The tracker keeps one notice per Target address. Repeated notices with the same MDB refresh the context and produce one fetch obligation. A different MDB from that address before the previous notice is taken reports status 9 and preserves the existing notice. Call `take_notice(address,notice)` immediately before the selected fetch. If the fetch never reaches the Target, the bench may put the notice back with `record_notice`. Clear the tracker on bus reset or clear an individual entry on address loss. Immediate UVM service continues to fetch within the same command.
+
 ## HDR-BT follow-up
 
 Select the HDR-BT contract by passing `use_hdr_bt=1` and the negotiated 32-bit read command to `queue_pending_read`. The notification still travels as an SDR IBI. The Target reserves its staged data for the private HDR-BT read at its dynamic address with that command. SDR reads and unrelated HDR-BT commands use their ordinary response policies. The matching read consumes the staged data after the header is accepted, so a read that fails later can require a new notification.
@@ -28,4 +34,4 @@ For immediate UVM service, set `p_use_hdr_ddr=1`, pass the opcode in `p_hdr_comm
 
 Runtime qualification remains NOT_RUN.
 
-[MIPI I3C Basic v1.2, Pending Read Notification](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=93)
+[MIPI I3C Basic v1.2, Pending Read Notification](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=93) · [Reminder behavior](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=94)

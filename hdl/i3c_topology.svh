@@ -138,6 +138,34 @@ package i3c_topology_pkg;
     return address inside {[8:119]} && !(address inside {7'h3e,7'h5e,7'h6e,7'h76});
   endfunction
 
+  class pending_read_tracker;
+    protected pending_read_notice_t pending[address_t];
+
+    function bit record_notice(input pending_read_notice_t notice);
+      if($isunknown(notice.source) || !valid_dynamic(notice.source) ||
+         !is_pending_read_mdb(notice.mdb)) return 0;
+      if(pending.exists(notice.source) && pending[notice.source].mdb!==notice.mdb) return 0;
+      pending[notice.source]=notice;
+      return 1;
+    endfunction
+
+    function bit take_notice(input address_t source,output pending_read_notice_t notice);
+      notice.source='x; notice.mdb='x; notice.context_bytes.delete(); notice.context_truncated=0;
+      if(!pending.exists(source)) return 0;
+      notice=pending[source];
+      pending.delete(source);
+      return 1;
+    endfunction
+
+    function void forget_target(input address_t source);
+      pending.delete(source);
+    endfunction
+
+    function void clear();
+      pending.delete();
+    endfunction
+  endclass
+
   typedef struct packed {
     logic [6:0] dynamic_addr;
     logic [15:0] endpoint_id;

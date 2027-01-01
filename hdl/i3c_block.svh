@@ -680,7 +680,7 @@ endtask
 
 task automatic receive_pending_read(input bit [127:0] allowed,
     input int unsigned max_ibi_bytes,budget,output pending_read_notice_t notice,
-    output int unsigned status);
+    output int unsigned status,input pending_read_tracker tracker=null);
   logic [7:0] header,payload[$];
   notice.source='x;
   notice.mdb='x;
@@ -696,6 +696,8 @@ task automatic receive_pending_read(input bit [127:0] allowed,
   notice.context_truncated=status!=0;
   for(int i=1;i<payload.size();i++) notice.context_bytes.push_back(payload[i]);
   if(status!=5) status=is_pending_read_mdb(notice.mdb)?0:8;
+  if(tracker!=null && is_pending_read_mdb(notice.mdb) && !tracker.record_notice(notice))
+    status=9;
 endtask
 
 // A valid STOP commits the protocol offer. A repeated broadcast header cancels it.
