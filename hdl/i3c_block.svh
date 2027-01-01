@@ -336,7 +336,12 @@ task automatic set_exchange_timing(input bit broadcast,input address_t address,
                                    input octet_t subcommand,output bit ack);
   ack=0;
   if(!valid_timing_subcommand(subcommand) ||
-     (!broadcast && (!legal_da(address) || group_members.exists(address)))) return;
+     (!broadcast && !legal_da(address))) return;
+  if(!broadcast && group_members.exists(address)) begin
+    bit supported;
+    exchange_timing_group_supported(address,subcommand,supported);
+    if(!supported) return;
+  end
   ccc_write(broadcast?SETXTIME_BCAST:SETXTIME_DIRECT,address,{subcommand},ack);
 endtask
 
@@ -345,6 +350,40 @@ task automatic get_exchange_timing(input address_t address,output logic [7:0] by
   bytes_q.delete(); status=1;
   if(group_members.exists(address)) return;
   ccc_read_bytes(GETXTIME,address,4,4,bytes_q,status);
+endtask
+
+task automatic discover_exchange_timing(input address_t address,
+    output exchange_timing_profile_t profile,output int unsigned status);
+  logic [7:0] caps[$],timing_bytes[$];
+  profile='0;
+  status=1;
+  if(rst_n!==1 || !legal_da(address) || group_members.exists(address)) return;
+  ccc_read_bytes(GETCAPS,address,1,4,caps,status);
+  if(status!=0 && status!=2) return;
+  if(!status && caps.size()>=2 && caps[1][3:0]>=4'h2 &&
+     (caps.size()<3 || !caps[2][7])) begin
+    status=8;
+    return;
+  end
+  get_exchange_timing(address,timing_bytes,status);
+  if(!status && !decode_exchange_timing({timing_bytes[0],timing_bytes[1],
+                                       timing_bytes[2],timing_bytes[3]},profile)) status=5;
+endtask
+
+task automatic exchange_timing_group_supported(input address_t group_address,
+    input octet_t subcommand,output bit supported);
+  bit [127:0] members;
+  supported=0;
+  if(!group_members.exists(group_address)) return;
+  members=group_members[group_address];
+  if(!members) return;
+  for(int i=0;i<128;i++) if(members[i]) begin
+    exchange_timing_profile_t profile;
+    int unsigned status;
+    discover_exchange_timing(i[6:0],profile,status);
+    if(status || (subcommand==TIMING_MODE0 && !profile.mode0_supported)) return;
+  end
+  supported=1;
 endtask
 
 task automatic rstact_read(input bit [6:0] dest,input byte unsigned selector,

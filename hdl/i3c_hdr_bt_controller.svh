@@ -555,11 +555,18 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     if(!legal_da(endpoints[i].address) || !valid_hdr_bt_format(endpoints[i].format) ||
        endpoints[i].format[7:3]!=coding_format[7:3] ||
        ((bt_ccc_is_read(opcode) || bt_ccc_has_endpoint_table(opcode) ||
-         opcode inside {8'h9b,SETXTIME_DIRECT}) &&
+         opcode==8'h9b) &&
         group_members.exists(endpoints[i].address))) return;
   end
   foreach(following[i])
     if(following[i].header.ccc_continue || following[i].header.address==7'h7e) return;
+  if(opcode==SETXTIME_DIRECT) foreach(endpoints[i]) begin
+    if(group_members.exists(endpoints[i].address)) begin
+      bit supported;
+      exchange_timing_group_supported(endpoints[i].address,subcommand,supported);
+      if(!supported) begin status=BT_CAPABILITY; return; end
+    end
+  end
   msg.header='0;
   msg.header.address=7'h7e;
   msg.header.command={8'b0,(opcode==SETXTIME_BCAST?subcommand:8'b0),defining_byte,opcode};

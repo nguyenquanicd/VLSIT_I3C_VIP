@@ -251,6 +251,13 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  function bit get_exchange_timing_profile(output i3c_topology_pkg::exchange_timing_profile_t profile);
+    logic [31:0] bytes_q;
+    profile='0;
+    if(!get_timing_information(bytes_q)) return 0;
+    return i3c_topology_pkg::decode_exchange_timing(bytes_q,profile);
+  endfunction
+
   function bit get_hdr_bt_reset_action(output logic [7:0] selector,value);
     selector='x; value='x;
     if(!hdr_bt || aborted_by_reset || malformed || !read_en || header_ack!==1 ||

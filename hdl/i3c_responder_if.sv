@@ -512,7 +512,7 @@ endfunction
   endfunction
 
   function automatic bit group_accepts_ccc(input byte unsigned command);
-    return command inside {[8'h80:8'h85],8'h89,8'h8a,8'h92,8'h9c,MLANE_DIRECT};
+    return command inside {[8'h80:8'h85],8'h89,8'h8a,8'h92,8'h9c,MLANE_DIRECT,SETXTIME_DIRECT};
   endfunction
   bit reset_ibi_enabled=1,reset_join_enabled=1;
   bit ibi_enabled=1,join_enabled=1;
@@ -837,9 +837,9 @@ endfunction
           response.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
           response.data.push_back({2'b00,advertised_groups,4'h2});
           if(status_selector || capability_selector || bridge_enable || routing_enable || test_pattern_enable ||
-             (pending_read_support && bcr[2]) ||
+             timing_control_enable || (pending_read_support && bcr[2]) ||
              hdr_bt_crc32_enable || hdr_bt_ccc_enable || mlane_enabled)
-            response.data.push_back({1'b0,pending_read_support && bcr[2],
+            response.data.push_back({timing_control_enable,pending_read_support && bcr[2],
                                      hdr_bt_enable && hdr_bt_crc32_enable,
                                      status_selector,
                                      capability_selector || bridge_enable || routing_enable || test_pattern_enable,
@@ -993,7 +993,8 @@ endfunction
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (group_match && !h[0] && (!direct_pending || (group_accepts_ccc(ccc) &&
-            (ccc!=MLANE_DIRECT || mlane_ack(h,1))))) ||
+            (ccc!=MLANE_DIRECT || mlane_ack(h,1)) &&
+            (ccc!=SETXTIME_DIRECT || timing_control_enable)))) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
            !(direct_pending && group_capacity && ccc==8'h9b &&
              (h[0] || $countones(group_addresses)>=group_capacity)) &&
@@ -1120,7 +1121,8 @@ endfunction
                        role_ccc(q.meta[7:0])) begin
               r=read_target_information(q.meta[7:0],handoff_selector);
             end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable() ||
-                       hdr_bt_enable || virtual_manager || pending_read_support)) begin
+                       hdr_bt_enable || virtual_manager || pending_read_support ||
+                       timing_control_enable)) begin
               r=read_target_information(GETCAPS);
             end else if(q.meta==GETMXDS && (controller_capable() || bcr[0])) begin
               r=read_target_information(GETMXDS);

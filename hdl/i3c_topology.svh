@@ -47,6 +47,24 @@ package i3c_topology_pkg;
     return frequency==0 ? 32000 : 500000*int'(frequency);
   endfunction
 
+  typedef struct packed {
+    bit mode0_supported,mode0_enabled,counter_overflow;
+    int unsigned nominal_hz;
+    octet_t inaccuracy_tenths_percent;
+  } exchange_timing_profile_t;
+
+  function automatic bit decode_exchange_timing(input logic [31:0] bytes_q,
+                                                output exchange_timing_profile_t profile);
+    profile='0;
+    if($isunknown(bytes_q)) return 0;
+    profile.mode0_supported=bytes_q[25];
+    profile.mode0_enabled=bytes_q[17];
+    profile.counter_overflow=bytes_q[23];
+    profile.nominal_hz=timing_frequency_hz(bytes_q[15:8]);
+    profile.inaccuracy_tenths_percent=bytes_q[7:0];
+    return 1;
+  endfunction
+
   function automatic mode0_timestamp_t decode_mode0_timestamp(input logic [7:0] payload[$],
       input realtime ack_ns,mdb_t_ns,input logic [7:0] nominal_frequency);
     mode0_timestamp_t stamp;

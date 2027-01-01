@@ -72,7 +72,7 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
     accepted=accepted && addressed && hdr_bt_ccc_enable && !$isunknown(direct_ccc) &&
              bt_supports_ccc(direct_ccc) && direct_ccc[7] &&
              (direct_ccc===SETXTIME_DIRECT ?
-               timing_control_enable && !group_address && header.command[31:8]==0 &&
+               timing_control_enable && header.command[31:8]==0 &&
                valid_timing_subcommand(header.command[7:0]) : header.command==0) &&
              !header.target_clock && header.read_en==bt_ccc_is_read(direct_ccc) &&
              bt_query_selector_supported(direct_ccc,direct_selector) &&
