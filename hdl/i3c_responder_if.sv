@@ -848,6 +848,11 @@ endfunction
       endcase
     end else if(selector==0) begin
       case(command)
+        8'h8d: begin
+          bit [47:0] reported_pid;
+          reported_pid=daa_pid_valid?daa_pid:pid;
+          for(int i=5;i>=0;i--) response.data.push_back(reported_pid[i*8+:8]);
+        end
         8'h8e: response.data.push_back(manager_bcr());
         8'h8f: response.data.push_back(dcr);
         GETSTATUS: if(getstatus_enable || controller_capable()) begin
@@ -1163,12 +1168,7 @@ endfunction
               r=read_target_information(GETMXDS);
             end else if(q.meta==8'h91) begin
               r=new(); r.data.push_back({dynamic_addr,~^dynamic_addr});
-            end else if(q.meta==8'h8d) begin
-              bit [47:0] reported_pid;
-              reported_pid=daa_pid_valid?daa_pid:pid;
-              r=new();
-              for(int i=5;i>=0;i--) r.data.push_back(reported_pid[i*8+:8]);
-            end else if(q.meta inside {8'h8e,8'h8f}) begin
+            end else if(q.meta inside {[8'h8d:8'h8f]}) begin
               r=read_target_information(q.meta[7:0]);
             end else if(length_limits_enable && q.meta inside {8'h8b,8'h8c}) begin
               logic [15:0] limit;

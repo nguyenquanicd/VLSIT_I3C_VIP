@@ -1,10 +1,16 @@
 # Target information CCCs in HDR-BT
 
-Use hdr_bt_ccc with a dynamic address for GETBCR, GETDCR, GETSTATUS, GETCAPS, or GETMXDS. With the default defining byte zero, the commands return the standard characteristics, status, capabilities, or speed fields. Enable GETSTATUS or configure a controller-capable responder to return status. The shared responder returns BCR and DCR from its existing configuration and clears the standard protocol-error status after a verified complete GETSTATUS. See [MIPI I3C Basic Table 75](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=239).
+Use hdr_bt_ccc with a dynamic address for GETPID, GETBCR, GETDCR, GETSTATUS, GETCAPS, or GETMXDS. With the default defining byte zero, the commands return the provisioned ID, characteristics, status, capabilities, or speed fields. Enable GETSTATUS or configure a controller-capable responder to return status. The shared responder returns BCR and DCR from its existing configuration and clears the standard protocol-error status after a verified complete GETSTATUS. See [MIPI I3C Basic Table 75](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=239).
 
 Pass defining_byte 91h to select PRECR, CRCAPS, or CRHDLY for a controller-capable target that advertises the corresponding support. Both controller and passive monitor take the defining byte from the HDR-BT Indicator. GETCAP3 reports GETSTATUS and GETCAPS defining-byte support in bits 4 and 3, respectively. Handoff preparation checks the GETCAPS flag in bit 3 before requesting CRCAPS. See [MIPI I3C Basic GETCAPS capability fields](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=225).
 
 For GETCAPS, defining byte 5Ah selects the four-byte [fixed test pattern](bus_test_modes.md#fixed-test-pattern) when the responder has enabled TESTPAT.
+
+## Identity readback
+
+`hdr_bt_identity(address, format, cycle_budget_per_ccc, pattern_hold, identity, status)` issues GETPID, GETBCR and GETDCR using HDR-BT Direct CCCs. Hold controller ownership and keep the target address stable across the three transactions. GETPID returns six bytes, most significant first, using the same PID as SDR GETPID. If ENTDAA established a random test-mode PID for the active address, the response returns that PID. GETBCR and GETDCR each return one logical byte with zero padding on the wire. The helper publishes the PID/BCR/DCR tuple in bits 63:16, 15:8 and 7:0 respectively, after all three segments complete successfully. For multiple addresses, `hdr_bt_ccc` can send one identity command to several endpoints in the same HDR session.
+
+Enable `track_addresses` and `decode_hdr_bt` in the passive monitor to use these reads for dynamic address inventory. Only complete replies with verified CRC contribute. GETPID starts a readback set. When PID, BCR and DCR are present, the monitor applies the same confirmation and conflict rules as it does to SDR. [MIPI I3C Basic v1.2, GETPID](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=125)
 
 ## Virtual Target capabilities
 

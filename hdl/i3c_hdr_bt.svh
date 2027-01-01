@@ -42,7 +42,7 @@ package i3c_hdr_bt_pkg;
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
     return opcode inside {[8'h00:8'h05], [8'h80:8'h85], DEFTGTS, DEFGRPA, SETBUSCON, [8'h09:8'h0a], [8'h89:8'h8c],
-                          SETXTIME_BCAST,SETXTIME_DIRECT,GETXTIME,8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,
+                          SETXTIME_BCAST,SETXTIME_DIRECT,GETXTIME,8'h2c,8'h9b,8'h9c,[8'h8d:8'h8f],
                           GETSTATUS,GETMXDS,GETCAPS,SETBRGTGT,SETROUTE,MLANE_DIRECT,RSTACT_DIRECT};
   endfunction
 
@@ -100,7 +100,7 @@ package i3c_hdr_bt_pkg;
   endfunction
 
   function automatic bit bt_ccc_is_read(input logic [7:0] opcode);
-    return opcode inside {8'h8b,8'h8c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT,RSTACT_DIRECT,GETXTIME};
+    return opcode inside {[8'h8b:8'h8f],GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT,RSTACT_DIRECT,GETXTIME};
   endfunction
 
   function automatic bit bt_query_selector_supported(input logic [7:0] opcode,selector);
@@ -123,6 +123,7 @@ package i3c_hdr_bt_pkg;
         endcase
       end
       8'h8c,GETXTIME: return 4;
+      8'h8d: return 6;
       GETMXDS: return selector===ROLE_SELECTOR?2:6;
       GETCAPS: return (selector inside {ROLE_SELECTOR,VTCAPS})?2:4;
       default: return 2;
@@ -149,6 +150,7 @@ package i3c_hdr_bt_pkg;
           default: return -1;
         endcase
       end
+      8'h8d: return wire_count==6?6:-1;
       8'h8e,8'h8f,RSTACT_DIRECT: return wire_count==2?1:-1;
       GETSTATUS,8'h8b: return wire_count==2?2:-1;
       GETXTIME: return wire_count==4?4:-1;

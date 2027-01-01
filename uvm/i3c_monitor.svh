@@ -537,6 +537,34 @@ class i3c_monitor extends uvm_monitor;
     item.target_identity=entry.identity;
     item.identity_confirmed=entry.confirmed && !entry.conflict;
   endfunction
+  function void track_identity_readback(transfer_t item,logic [7:0] cmd,da_t addr);
+    binding_t entry;
+    int n;
+    n=(cmd==8'h8d) ? 6 : 1;
+    if(cmd==8'h8d) begin parts.delete(addr); readback.delete(addr); end
+    if(item.malformed || item.header_ack!==1 || item.words.size()!=n) return;
+    if(item.hdr_bt) begin
+      if(item.hdr_bt_status!=BT_OK || item.terminated || !item.has_crc) return;
+    end else if(item.ninth.size()!=n) return;
+    foreach(item.words[i])
+      if($isunknown(item.words[i][7:0]) || (!item.hdr_bt && item.ninth[i]!==(i+1<n))) return;
+    if(!parts.exists(addr)) begin parts[addr]=0; readback[addr]='x; end
+    case(cmd)
+      8'h8d: for(int j=0;j<6;j++) readback[addr][63-8*j-:8]=item.words[j][7:0];
+      8'h8e: readback[addr][15:8]=item.words[0][7:0];
+      8'h8f: readback[addr][7:0]=item.words[0][7:0];
+    endcase
+    parts[addr][cmd-8'h8d]=1;
+    if(&parts[addr]) begin
+      entry.identity=readback[addr]; entry.confirmed=1;
+      entry.conflict=0;
+      if(bindings.exists(addr))
+        entry.conflict=bindings[addr].conflict ||
+          (!$isunknown(bindings[addr].identity) && bindings[addr].identity!==entry.identity);
+      bind_target(addr,entry,item);
+      parts.delete(addr); readback.delete(addr);
+    end
+  endfunction
   function void track_segment(transfer_t item);
     logic [7:0] cmd,selector;
     da_t addr,dest;
@@ -699,30 +727,8 @@ class i3c_monitor extends uvm_monitor;
       entry.conflict|=bindings.exists(dest); forget_address(dest);
       item.assigned_address=dest;
       bind_target(dest,entry,item);
-    end else if(cmd inside {8'h8d,8'h8e,8'h8f} && item.read_en && legal_dynamic(addr)) begin
-      int n;
-      n=(cmd==8'h8d) ? 6 : 1;
-      if(cmd==8'h8d) begin parts.delete(addr); readback.delete(addr); end
-      if(item.malformed || item.words.size()!=n || item.ninth.size()!=n) return;
-      foreach(item.words[i])
-        if($isunknown(item.words[i][7:0]) || item.ninth[i]!==(i+1<n)) return;
-      if(!parts.exists(addr)) begin parts[addr]=0; readback[addr]='x; end
-      case(cmd)
-        8'h8d: for(int j=0;j<6;j++) readback[addr][63-8*j-:8]=item.words[j][7:0];
-        8'h8e: readback[addr][15:8]=item.words[0][7:0];
-        8'h8f: readback[addr][7:0]=item.words[0][7:0];
-      endcase
-      parts[addr][cmd-8'h8d]=1;
-      if(&parts[addr]) begin
-        entry.identity=readback[addr]; entry.confirmed=1;
-        entry.conflict=0;
-        if(bindings.exists(addr))
-          entry.conflict=bindings[addr].conflict ||
-            (!$isunknown(bindings[addr].identity) && bindings[addr].identity!==entry.identity);
-        bind_target(addr,entry,item);
-        parts.delete(addr); readback.delete(addr);
-      end
-    end
+    end else if(cmd inside {[8'h8d:8'h8f]} && item.read_en && legal_dynamic(addr))
+      track_identity_readback(item,cmd,addr);
   endfunction
   function void tag_group(transfer_t item,da_t address);
     if(!groups.exists(address)) return;

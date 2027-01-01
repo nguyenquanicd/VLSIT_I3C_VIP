@@ -624,7 +624,7 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
       int logical_length;
       logical_length=bt_ccc_logical_length(opcode,results[i].read_bytes.size(),defining_byte);
       if(logical_length<0 ||
-         ((opcode inside {MLANE_DIRECT,RSTACT_DIRECT}) && logical_length<results[i].read_bytes.size() &&
+         ((opcode inside {8'h8e,8'h8f,MLANE_DIRECT,RSTACT_DIRECT}) && logical_length<results[i].read_bytes.size() &&
           results[i].read_bytes[results[i].read_bytes.size()-1]!==0)) begin
         results[i].read_bytes.delete(); results[i].status=BT_FRAMING;
         if(status inside {BT_OK,BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) status=BT_FRAMING;
@@ -634,6 +634,31 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
 endtask
 
 // Broadcast the roster and group definitions in one HDR session.
+// Read the same PID/BCR/DCR tuple as the SDR identity service, using HDR-BT CCCs.
+task automatic hdr_bt_identity(input address_t address,input octet_t format,
+    input int unsigned cycle_budget_per_ccc,input time pattern_hold,
+    output logic [63:0] identity,output bt_status_t status);
+  bt_ccc_endpoints_t endpoints;
+  bt_message_results_t results;
+  logic [63:0] received_identity;
+  identity='x;
+  endpoints.push_back('{address,format,16'h0000});
+  for(int opcode=8'h8d;opcode<=8'h8f;opcode++) begin
+    hdr_bt_ccc(octet_t'(opcode),format,endpoints,{},cycle_budget_per_ccc,pattern_hold,results,status);
+    if(status!=BT_OK) return;
+    if(results.size()!=2 || results[1].read_bytes.size()!=((opcode==8'h8d)?6:1)) begin
+      status=BT_FRAMING;
+      return;
+    end
+    case(opcode)
+      8'h8d: for(int i=0;i<6;i++) received_identity[63-8*i-:8]=results[1].read_bytes[i];
+      8'h8e: received_identity[15:8]=results[1].read_bytes[0];
+      8'h8f: received_identity[7:0]=results[1].read_bytes[0];
+    endcase
+  end
+  identity=received_identity;
+endtask
+
 task automatic announce_hdr_bt_topology(input device_list_t devices,input group_list_t groups,
     input octet_t coding_format,input int unsigned cycle_budget,input time pattern_hold,
     output bt_message_results_t results,output bt_status_t status,input bit group_updates_only=0);

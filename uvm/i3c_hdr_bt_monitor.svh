@@ -5,6 +5,9 @@ function void track_hdr_bt_groups(transfer_t item);
   if($isunknown(item.address)) return;
   address=item.address[6:0];
   tag_group(item,address);
+  if(item.read_en && item.observed_ccc inside {[8'h8d:8'h8f]} &&
+     item.observed_defining===0 && legal_dynamic(address))
+    track_identity_readback(item,item.observed_ccc,address);
   if(item.hdr_bt_status!=BT_OK || item.read_en || item.rejected || item.malformed) return;
   case(item.observed_ccc)
     i3c_topology_pkg::DEFTGTS, i3c_topology_pkg::DEFGRPA: begin
@@ -75,7 +78,7 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
                      bt_ccc_logical_length(opcode,bytes_q.size(),selector);
       if(logical_length<0 ||
          ((bt_ccc_is_topology(opcode) || bt_ccc_has_endpoint_table(opcode)) && terminated) ||
-         ((opcode inside {i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::RSTACT_DIRECT}) &&
+         ((opcode inside {8'h8e,8'h8f,i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::RSTACT_DIRECT}) &&
           logical_length<bytes_q.size() &&
           bytes_q[bytes_q.size()-1]!==0)) return BT_FRAMING;
       if(logical_length<bytes_q.size()) void'(bytes_q.pop_back());
