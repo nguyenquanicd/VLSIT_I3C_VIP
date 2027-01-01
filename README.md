@@ -200,3 +200,7 @@ See [Group membership in HDR-BT](spec/hdr_bt_groups.md). Runtime qualification r
 ## Passive HDR-BT and group inventory
 
 See [Passive HDR-BT monitoring and group inventory](spec/hdr_bt_monitor.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT target information queries
+
+See [HDR-BT target information queries](spec/hdr_bt_queries.md). Runtime qualification remains NOT_RUN.

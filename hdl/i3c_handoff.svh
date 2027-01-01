@@ -163,7 +163,7 @@ task automatic prepare_controller_handoff(input bit [6:0] candidate,
 
   ccc_read_bytes(GETCAPS,candidate,2,4,bytes_q,status,0,0,1);
   if(status && status!=2) return;
-  if(!status && bytes_q.size()>=3 && bytes_q[2][4]) begin
+  if(!status && bytes_q.size()>=3 && bytes_q[2][3]) begin
     ccc_read_bytes(GETCAPS,candidate,1,2,bytes_q,status,1,ROLE_SELECTOR,1);
     if(status && status!=2) return;
     if(!status) begin

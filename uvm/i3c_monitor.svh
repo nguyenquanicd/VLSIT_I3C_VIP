@@ -63,8 +63,9 @@ class i3c_transfer extends uvm_sequence_item;
 
   function bit get_handoff_preparation(output logic [15:0] value,output int unsigned count);
     value='x; count=0;
-    if(hdr || aborted_by_reset || malformed || !read_en || header_ack!==1 ||
-       observed_defining!==i3c_topology_pkg::ROLE_SELECTOR || words.size()!=ninth.size()) return 0;
+    if((hdr && !hdr_bt) || aborted_by_reset || malformed || !read_en || header_ack!==1 ||
+       observed_defining!==i3c_topology_pkg::ROLE_SELECTOR) return 0;
+    if(hdr_bt ? hdr_bt_status!=BT_OK || terminated : words.size()!=ninth.size()) return 0;
     case(observed_ccc)
       i3c_topology_pkg::GETSTATUS: if(words.size()!=2) return 0;
       i3c_topology_pkg::GETMXDS: if(words.size()!=1) return 0;
@@ -72,7 +73,7 @@ class i3c_transfer extends uvm_sequence_item;
       default: return 0;
     endcase
     foreach(words[i])
-      if($isunknown(words[i][7:0]) || ninth[i]!==bit'(i+1<words.size())) return 0;
+      if($isunknown(words[i][7:0]) || (!hdr_bt && ninth[i]!==bit'(i+1<words.size()))) return 0;
     count=words.size();
     value=count==2?{words[0][7:0],words[1][7:0]}:{8'b0,words[0][7:0]};
     return 1;
@@ -80,10 +81,12 @@ class i3c_transfer extends uvm_sequence_item;
 
   function bit get_status_word(output logic [15:0] word);
     word='x;
-    if(hdr || aborted_by_reset || malformed || observed_ccc!==8'h90 ||
+    if((hdr && !hdr_bt) || aborted_by_reset || malformed || observed_ccc!==8'h90 ||
        observed_defining===i3c_topology_pkg::ROLE_SELECTOR ||
-       !read_en || header_ack!==1 || words.size()!=2 || ninth.size()!=2 ||
-       ninth[0]!==1 || ninth[1]!==0 || $isunknown({words[0][7:0],words[1][7:0]})) return 0;
+       !read_en || header_ack!==1 || words.size()!=2 ||
+       $isunknown({words[0][7:0],words[1][7:0]})) return 0;
+    if(hdr_bt ? hdr_bt_status!=BT_OK || terminated :
+       ninth.size()!=2 || ninth[0]!==1 || ninth[1]!==0) return 0;
     word={words[0][7:0],words[1][7:0]};
     return 1;
   endfunction

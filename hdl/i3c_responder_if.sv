@@ -553,6 +553,60 @@ endfunction
     end
   endfunction
 
+  function automatic packet read_target_information(input octet_t command,selector=0);
+    packet response;
+    bit status_selector,capability_selector,pending_ibi;
+    bit [1:0] advertised_groups;
+    response=new();
+    status_selector=controller_capable() && role_precr_enable;
+    capability_selector=controller_capable() &&
+                         (role_capabilities_enable || controller_pass_back_enabled());
+    if(selector==ROLE_SELECTOR) begin
+      case(command)
+        GETSTATUS: if(status_selector) begin
+          response.data.push_back(role_status_vendor);
+          response.data.push_back({6'b0,role_delayed(),role_stale});
+        end
+        GETMXDS: if(controller_capable() && role_delay_enable)
+          response.data.push_back({5'b0,role_set_activity,role_activity_state});
+        GETCAPS: if(capability_selector) begin
+          response.data.push_back({6'b0,role_caps1[1:0]});
+          if(role_capabilities_byte2 || controller_pass_back_enabled())
+            response.data.push_back({4'b0,role_caps2[3:2],controller_pass_back_enabled(),role_caps2[0]});
+        end
+        default: ;
+      endcase
+    end else if(selector==0) begin
+      case(command)
+        8'h8e: response.data.push_back(bcr);
+        8'h8f: response.data.push_back(dcr);
+        GETSTATUS: if(getstatus_enable || controller_capable()) begin
+          foreach(event_queue[i])
+            if(!event_queue[i].hot && !event_queue[i].role_request) pending_ibi=1;
+          response.data.push_back(status_vendor);
+          response.data.push_back({status_activity,status_protocol_error,1'b0,
+                                  (pending_ibi?status_pending_irq:4'h0)});
+        end
+        GETMXDS: if(controller_capable() || bcr[0]) begin
+          response.data.push_back({4'd12,controller_capable() && role_delay_enable,3'b0});
+          response.data.push_back(8'h00);
+        end
+        GETCAPS: begin
+          advertised_groups=group_capacity>=3?2'd3:group_capacity[1:0];
+          response.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
+          response.data.push_back({2'b00,advertised_groups,4'h2});
+          if(status_selector || capability_selector || hdr_bt_crc32_enable || hdr_bt_ccc_enable ||
+             mlane_enabled)
+            response.data.push_back({2'b0,hdr_bt_enable && hdr_bt_crc32_enable,
+                                     status_selector,capability_selector,2'b0,mlane_enabled});
+          if(hdr_bt_enable && hdr_bt_ccc_enable) response.data.push_back(8'h08);
+        end
+        default: ;
+      endcase
+    end
+    return response;
+  endfunction
+
   task automatic hdr_target();
     packet q,r;
     logic [19:0] cmd;
@@ -725,46 +779,19 @@ endfunction
               r=read_mlane();
             end else if(handoff_selector_seen && handoff_selector===ROLE_SELECTOR &&
                        role_ccc(q.meta[7:0])) begin
-              r=new();
-              case(q.meta[7:0])
-                GETSTATUS: begin
-                  r.data.push_back(role_status_vendor);
-                  r.data.push_back({6'b0,role_delayed(),role_stale});
-                end
-                GETMXDS: r.data.push_back({5'b0,role_set_activity,role_activity_state});
-                GETCAPS: begin
-                  r.data.push_back({6'b0,role_caps1[1:0]});
-                  if(role_capabilities_byte2 || controller_pass_back_enabled())
-                    r.data.push_back({4'b0,role_caps2[3:2],controller_pass_back_enabled(),role_caps2[0]});
-                end
-                default: ;
-              endcase
+              r=read_target_information(q.meta[7:0],handoff_selector);
             end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable() ||
                                                  hdr_bt_enable)) begin
-              bit [1:0] advertised;
-              bit role_selectors;
-              advertised=group_capacity>=3?2'd3:group_capacity[1:0];
-              r=new();
-              role_selectors=controller_capable() &&
-                (role_capabilities_enable || role_precr_enable || controller_pass_back_enabled());
-              r.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
-              r.data.push_back({2'b00,advertised,4'h2});
-              if(role_selectors || hdr_bt_crc32_enable || hdr_bt_ccc_enable)
-                r.data.push_back({2'b0,hdr_bt_enable && hdr_bt_crc32_enable,role_selectors,4'b0});
-              if(hdr_bt_enable && hdr_bt_ccc_enable) r.data.push_back(8'h08);
-            end else if(q.meta==GETMXDS && controller_capable()) begin
-              r=new();
-              r.data.push_back({4'd12,role_delay_enable,3'b0});
-              r.data.push_back(8'h00);
+              r=read_target_information(GETCAPS);
+            end else if(q.meta==GETMXDS && (controller_capable() || bcr[0])) begin
+              r=read_target_information(GETMXDS);
             end else if(q.meta==8'h91) begin
               r=new(); r.data.push_back({dynamic_addr,~^dynamic_addr});
-            end else if(q.meta inside {8'h8d,8'h8e,8'h8f}) begin
+            end else if(q.meta==8'h8d) begin
               r=new();
-              case(q.meta)
-                8'h8d: for(int i=5;i>=0;i--) r.data.push_back(pid[i*8+:8]);
-                8'h8e: r.data.push_back(bcr);
-                8'h8f: r.data.push_back(dcr);
-              endcase
+              for(int i=5;i>=0;i--) r.data.push_back(pid[i*8+:8]);
+            end else if(q.meta inside {8'h8e,8'h8f}) begin
+              r=read_target_information(q.meta[7:0]);
             end else if(length_limits_enable && q.meta inside {8'h8b,8'h8c}) begin
               logic [15:0] limit;
               limit=(q.meta==8'h8b) ? max_write_length : max_read_length;
@@ -779,11 +806,7 @@ endfunction
                 default: r.data.push_back(reset_action_valid?reset_action:8'h80);
               endcase
             end else if((getstatus_enable || controller_capable()) && getstatus_format1 && q.meta==GETSTATUS) begin
-              bit pending_ibi;
-              foreach(event_queue[i]) if(!event_queue[i].hot) pending_ibi=1;
-              r=new(); r.data.push_back(status_vendor);
-              r.data.push_back({status_activity,status_protocol_error,1'b0,
-                                (pending_ibi?status_pending_irq:4'h0)});
+              r=read_target_information(GETSTATUS);
             end else if(enable_hdr && q.meta==8'he0) begin
               r=new(); r.data.push_back(1);
             end else if(enable_hdr && q.meta==8'h92 && defining_byte=='hf7) begin

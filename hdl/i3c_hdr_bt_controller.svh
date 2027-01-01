@@ -475,13 +475,15 @@ endtask
 task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoints_t endpoints,
     input bt_messages_t following,input int unsigned cycle_budget,input time pattern_hold,
     output bt_message_results_t results,output bt_status_t status,
-    input bt_ccc_payloads_t ccc_payloads={},input bit [127:0] occupied_addresses='0);
+    input bt_ccc_payloads_t ccc_payloads={},input bit [127:0] occupied_addresses='0,
+    input octet_t defining_byte=0);
   bt_message_t msg;
   bit [127:0] selected_targets;
   bit supplied_payload;
   bt_messages_t wire_messages;
   results.delete(); status=BT_BAD_ARGUMENT;
-  if(!bt_supports_ccc(opcode) || !valid_hdr_bt_format(coding_format) || !endpoints.size()) return;
+  if(!bt_supports_ccc(opcode) || !bt_query_selector_supported(opcode,defining_byte) ||
+     !valid_hdr_bt_format(coding_format) || !endpoints.size()) return;
   if(!opcode[7] && (endpoints.size()!=1 || endpoints[0].address!=7'h7e)) return;
   if(opcode==8'h9b) foreach(endpoints[i]) begin
     if(selected_targets[endpoints[i].address]) return;
@@ -507,12 +509,12 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   if(opcode[7]) foreach(endpoints[i]) begin
     if(!legal_da(endpoints[i].address) || !valid_hdr_bt_format(endpoints[i].format) ||
        endpoints[i].format[7:3]!=coding_format[7:3] ||
-       (opcode inside {8'h8b,8'h8c,8'h9b} && group_members.exists(endpoints[i].address))) return;
+       ((bt_ccc_is_read(opcode) || opcode==8'h9b) && group_members.exists(endpoints[i].address))) return;
   end
   foreach(following[i])
     if(following[i].header.ccc_continue || following[i].header.address==7'h7e) return;
   msg.header='0;
-  msg.header.address=7'h7e; msg.header.command={24'b0,opcode};
+  msg.header.address=7'h7e; msg.header.command={16'b0,defining_byte,opcode};
   msg.format=common_hdr_bt_format(coding_format);
   if(opcode==8'h09) begin
     if($isunknown(endpoints[0].max_write_length) || !endpoints[0].max_write_length) return;
@@ -536,9 +538,9 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
         msg.write_bytes=ccc_payloads[i];
         if(msg.write_bytes.size()%2) msg.write_bytes.push_back(8'h00);
       end
-      if(opcode inside {8'h8b,8'h8c}) begin
+      if(bt_ccc_is_read(opcode)) begin
         msg.header.read_en=1; msg.header.disallow_delay=1;
-        msg.max_read_bytes=opcode == 8'h8c ? 4 : 2;
+        msg.max_read_bytes=bt_ccc_wire_budget(opcode,defining_byte);
       end
       wire_messages.push_back(msg);
     end
@@ -551,10 +553,10 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   end
   foreach(following[i]) wire_messages.push_back(following[i]);
   hdr_bt_chain(wire_messages,cycle_budget,pattern_hold,results,status,1);
-  if(opcode==8'h8c)
+  if(bt_ccc_is_read(opcode))
     for(int i=1;i<results.size() && i<=endpoints.size();i++) if(results[i].status==BT_OK) begin
       int logical_length;
-      logical_length=bt_ccc_logical_length(opcode,results[i].read_bytes.size());
+      logical_length=bt_ccc_logical_length(opcode,results[i].read_bytes.size(),defining_byte);
       if(logical_length<0) begin
         results[i].read_bytes.delete(); results[i].status=BT_FRAMING;
         if(status inside {BT_OK,BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) status=BT_FRAMING;

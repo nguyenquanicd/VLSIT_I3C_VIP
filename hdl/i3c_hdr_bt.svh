@@ -39,7 +39,7 @@ package i3c_hdr_bt_pkg;
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
     return opcode inside {[8'h00:8'h05], [8'h80:8'h85], [8'h09:8'h0a], [8'h89:8'h8c],
-                          8'h2c,8'h9b,8'h9c};
+                          8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS};
   endfunction
 
   function automatic bit bt_ccc_has_event_mask(input logic [7:0] opcode);
@@ -50,12 +50,43 @@ package i3c_hdr_bt_pkg;
     return opcode inside {8'h0a,8'h8a,8'h8c};
   endfunction
 
+  function automatic bit bt_ccc_is_read(input logic [7:0] opcode);
+    return opcode inside {8'h8b,8'h8c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS};
+  endfunction
+
+  function automatic bit bt_query_selector_supported(input logic [7:0] opcode,selector);
+    return selector===0 ||
+           (selector===ROLE_SELECTOR && opcode inside {GETSTATUS,GETMXDS,GETCAPS});
+  endfunction
+
+  function automatic int unsigned bt_ccc_wire_budget(input logic [7:0] opcode,selector);
+    case(opcode)
+      8'h8c: return 4;
+      GETMXDS: return selector===ROLE_SELECTOR?2:6;
+      GETCAPS: return selector===ROLE_SELECTOR?2:4;
+      default: return 2;
+    endcase
+  endfunction
+
   // A CCC's semantics resolve meaningful bytes within the final wire pair.
-  function automatic int bt_ccc_logical_length(input logic [7:0] opcode,input int wire_count);
+  function automatic int bt_ccc_logical_length(input logic [7:0] opcode,input int wire_count,
+                                             input logic [7:0] selector=0);
     if(bt_ccc_has_event_mask(opcode) || opcode===8'h9b) return wire_count==2?1:-1;
     if(bt_ccc_has_read_limit(opcode))
       return wire_count==4?3:(wire_count==2?2:-1);
-    return wire_count;
+    case(opcode)
+      8'h8e,8'h8f: return wire_count==2?1:-1;
+      GETSTATUS,8'h8b: return wire_count==2?2:-1;
+      GETMXDS: begin
+        if(selector===ROLE_SELECTOR) return wire_count==2?1:-1;
+        return wire_count==6?5:(wire_count==2?2:-1);
+      end
+      GETCAPS: begin
+        if(selector===ROLE_SELECTOR) return wire_count==2?2:-1;
+        return (wire_count inside {2,4})?wire_count:-1;
+      end
+      default: return wire_count;
+    endcase
   endfunction
 
   typedef struct {

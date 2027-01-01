@@ -37,7 +37,7 @@ task automatic sample_hdr_bt_byte(input int lanes,input bt_byte_kind_t kind,
 endtask
 
 // Parse the first six header bytes before deciding whether to drive the ACK slot.
-task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,
+task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector,
                                     output bt_header_t header,output octet_t format,
                                     output bit accepted,output packet response);
   bt_samples_t samples,preview;
@@ -65,15 +65,20 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,
   if(header.address==7'h7e) begin
     format=common_hdr_bt_format(hdr_bt_dynamic_format);
     accepted=accepted && hdr_bt_ccc_enable && !header.ccc_continue &&
-             !header.read_en && header.command[31:8]==0;
+             !header.read_en && header.command[31:16]==0;
   end else if(header.ccc_continue) begin
     accepted=accepted && addressed && hdr_bt_ccc_enable && !$isunknown(direct_ccc) &&
              bt_supports_ccc(direct_ccc) && direct_ccc[7] && header.command==0 &&
-             !header.target_clock && header.read_en==(direct_ccc inside {8'h8b,8'h8c}) &&
+             !header.target_clock && header.read_en==bt_ccc_is_read(direct_ccc) &&
+             bt_query_selector_supported(direct_ccc,direct_selector) &&
              !(header.read_en && group_address) &&
              (!(direct_ccc inside {[8'h89:8'h8c]}) || length_limits_enable) &&
              (!(direct_ccc inside {8'h9b,8'h9c}) || group_capacity!=0) &&
              (direct_ccc!=8'h9b || (!group_address && $countones(group_addresses)<group_capacity));
+    if(accepted && header.read_en && !(direct_ccc inside {8'h8b,8'h8c})) begin
+      response=read_target_information(direct_ccc,direct_selector);
+      accepted=response.data.size()!=0;
+    end
   end else begin
     accepted=accepted && addressed && $isunknown(direct_ccc);
     if(accepted && header.read_en)
@@ -98,18 +103,15 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,
     accepted=status==BT_OK;
     if(accepted && header.read_en) begin
       if(header.ccc_continue) begin
-        response=new();
-        if(direct_ccc==8'h8c) begin
-          response.data.push_back(max_read_length[15:8]);
-          response.data.push_back(max_read_length[7:0]);
-          if(bcr[2]) begin
-            response.data.push_back(max_ibi_length);
-            response.data.push_back(0);
-          end
-        end else begin
-          response.data.push_back(max_write_length[15:8]);
-          response.data.push_back(max_write_length[7:0]);
+        if(response==null) begin
+          logic [15:0] limit;
+          limit=(direct_ccc==8'h8c) ? max_read_length : max_write_length;
+          response=new();
+          response.data.push_back(limit[15:8]);
+          response.data.push_back(limit[7:0]);
+          if(direct_ccc==8'h8c && bcr[2]) response.data.push_back(max_ibi_length);
         end
+        if(response.data.size()%2) response.data.push_back(0);
       end else accepted=take_key(hdr_bt_read_key(header.address,header.command),response);
     end
     if(!accepted && header.target_clock) hdr_bt_scl_oe=0;
@@ -289,23 +291,24 @@ task automatic wait_hdr_bt_boundary(output bit restart);
 endtask
 
 task automatic receive_hdr_bt_message();
-  logic [7:0] direct_ccc;
-  direct_ccc='x;
+  logic [7:0] direct_ccc,direct_selector;
+  direct_ccc='x; direct_selector='x;
   forever begin
     bt_header_t header;
     bt_bytes_t bytes_q;
     octet_t format;
     bit accepted,data_started,body_completed,restart,indicator;
-    logic [7:0] message_ccc;
+    logic [7:0] message_ccc,message_selector;
     int expected_bytes;
     bt_status_t status;
     packet notice,response;
     fork begin
       fork
         begin
-          hdr_bt_header_target(direct_ccc,header,format,accepted,response);
+          hdr_bt_header_target(direct_ccc,direct_selector,header,format,accepted,response);
           indicator=header.address==7'h7e && !header.read_en && !header.ccc_continue;
           message_ccc=indicator?header.command[7:0]:(header.ccc_continue?direct_ccc:'x);
+          message_selector=indicator?header.command[15:8]:(header.ccc_continue?direct_selector:0);
           expected_bytes=-1;
           if(indicator && message_ccc[7]) expected_bytes=0;
           else if(message_ccc inside {[8'h02:8'h05],[8'h82:8'h85],8'h2c,8'h9c}) expected_bytes=0;
@@ -326,8 +329,10 @@ task automatic receive_hdr_bt_message();
     end join
     sda_oe=0; hdr_bt_sda_oe=0; hdr_bt_scl_oe=0;
     if(accepted || (header.address==7'h7e && header.read_en && !header.ccc_continue))
-      if(header.address==7'h7e)
+      if(header.address==7'h7e) begin
         direct_ccc=(indicator && message_ccc[7] && !data_started)?message_ccc:'x;
+        direct_selector=$isunknown(direct_ccc)?'x:message_selector;
+      end
     if(accepted && !(indicator && message_ccc[7])) begin
       notice=new();
       notice.address=header.address; notice.write=!header.read_en;
@@ -335,15 +340,18 @@ task automatic receive_hdr_bt_message();
       notice.id=header.command;
       notice.side.push_back(format);
       notice.side.push_back(int'(header.crc32));
+      if(!$isunknown(message_ccc)) notice.side.push_back(message_selector);
       if(!body_completed)
         status=(data_started || expected_bytes>0 || (message_ccc inside {8'h0a,8'h8a}))?BT_TRUNCATED:BT_OK;
       if(status==BT_OK || status==BT_TERMINATED) begin
         int logical_length;
-        logical_length=bt_ccc_logical_length(message_ccc,bytes_q.size());
+        logical_length=bt_ccc_logical_length(message_ccc,bytes_q.size(),message_selector);
         foreach(bytes_q[i]) if(i<logical_length) notice.data.push_back(bytes_q[i]);
       end
       notice.count=notice.data.size();
       notice.code=int'(status);
+      if(status==BT_OK && header.read_en && message_ccc===GETSTATUS && message_selector===0)
+        status_protocol_error=0;
       if(status==BT_OK && message_ccc inside {[8'h02:8'h05],[8'h82:8'h85]})
         bus_activity_hint=2'(message_ccc[6:0]-7'h02);
       if(status==BT_OK && group_capacity) begin

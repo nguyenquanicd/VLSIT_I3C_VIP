@@ -31,7 +31,7 @@ function void track_hdr_bt_groups(transfer_t item);
 endfunction
 
 function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
-    input bt_header_t hdr_header,input logic [7:0] opcode,output bt_bytes_t bytes_q,
+    input bt_header_t hdr_header,input logic [7:0] opcode,selector,output bt_bytes_t bytes_q,
     output logic [7:0] selected_format,output bit terminated);
   localparam logic [7:0] formats[6]='{8'h00,8'h01,8'h03,8'h19,8'h1b,8'h3b};
   bt_status_t outcome,last_error;
@@ -59,7 +59,7 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
   if(matches_found==1) begin
     if(!$isunknown(opcode)) begin
       int logical_length;
-      logical_length=bt_ccc_logical_length(opcode,bytes_q.size());
+      logical_length=bt_ccc_logical_length(opcode,bytes_q.size(),selector);
       if(logical_length<0) return BT_FRAMING;
       if(logical_length<bytes_q.size()) void'(bytes_q.pop_back());
     end
@@ -117,7 +117,8 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
          (opcode===8'h9b && !body.size())) status=BT_FRAMING;
       else begin
         bit terminated;
-        status=decode_hdr_bt_body(body,hdr_header,opcode,payload,item.hdr_bt_format,terminated);
+        status=decode_hdr_bt_body(body,hdr_header,opcode,defining_byte,payload,
+                                  item.hdr_bt_format,terminated);
         item.terminated=terminated;
         item.has_crc=body.size()!=0 && (status inside {BT_OK,BT_CRC_UNVERIFIED,BT_BAD_CRC});
         foreach(payload[i]) item.words.push_back({24'b0,payload[i]});

@@ -50,3 +50,7 @@ Runtime qualification remains NOT_RUN.
 ## Automatic controller pass-back
 
 See [Return borrowed I3C controller role to the prior owner](controller_pass_back.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT target information queries
+
+See [HDR-BT target information queries](hdr_bt_queries.md). Runtime qualification remains NOT_RUN.

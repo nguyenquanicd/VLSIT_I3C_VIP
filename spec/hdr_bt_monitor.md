@@ -25,3 +25,7 @@ hdr_bt_max_edges bounds the capture for each message. decode_limit bounds inacti
 ~~~
 
 Runtime qualification remains NOT_RUN.
+
+## HDR-BT target information queries
+
+See [HDR-BT target information queries](hdr_bt_queries.md). Runtime qualification remains NOT_RUN.
