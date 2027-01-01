@@ -260,6 +260,21 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
   if(status) payload.delete();
 endtask
 
+task automatic set_exchange_timing(input bit broadcast,input address_t address,
+                                   input octet_t subcommand,output bit ack);
+  ack=0;
+  if(!valid_timing_subcommand(subcommand) ||
+     (!broadcast && (!legal_da(address) || group_members.exists(address)))) return;
+  ccc_write(broadcast?SETXTIME_BCAST:SETXTIME_DIRECT,address,{subcommand},ack);
+endtask
+
+task automatic get_exchange_timing(input address_t address,output logic [7:0] bytes_q[$],
+                                   output int unsigned status);
+  bytes_q.delete(); status=1;
+  if(group_members.exists(address)) return;
+  ccc_read_bytes(GETXTIME,address,4,4,bytes_q,status);
+endtask
+
 task automatic rstact_read(input bit [6:0] dest,input byte unsigned selector,
                             output logic [7:0] value,output int unsigned status);
   logic [7:0] result[$];

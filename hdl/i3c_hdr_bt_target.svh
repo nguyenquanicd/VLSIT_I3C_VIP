@@ -65,10 +65,14 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
   if(header.address==7'h7e) begin
     format=common_hdr_bt_format(hdr_bt_dynamic_format);
     accepted=accepted && hdr_bt_ccc_enable && !header.ccc_continue &&
-             !header.read_en && header.command[31:16]==0;
+             !header.read_en && header.command[31:24]==0 &&
+             (header.command[7:0]===SETXTIME_BCAST || header.command[23:16]==0);
   end else if(header.ccc_continue) begin
     accepted=accepted && addressed && hdr_bt_ccc_enable && !$isunknown(direct_ccc) &&
-             bt_supports_ccc(direct_ccc) && direct_ccc[7] && header.command==0 &&
+             bt_supports_ccc(direct_ccc) && direct_ccc[7] &&
+             (direct_ccc===SETXTIME_DIRECT ?
+               timing_control_enable && !group_address && header.command[31:8]==0 &&
+               valid_timing_subcommand(header.command[7:0]) : header.command==0) &&
              !header.target_clock && header.read_en==bt_ccc_is_read(direct_ccc) &&
              bt_query_selector_supported(direct_ccc,direct_selector) &&
              !(header.read_en && group_address) &&
@@ -84,6 +88,8 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
       end else if(direct_ccc===RSTACT_DIRECT) begin
         if(target_reset_enable && rstact_read_supported(direct_selector))
           response=rstact_response(direct_selector);
+      end else if(direct_ccc===GETXTIME) begin
+        if(timing_control_enable) response=timing_response();
       end else response=read_target_information(direct_ccc,direct_selector);
       accepted=response!=null && response.data.size()!=0;
       if(accepted && direct_ccc===MLANE_DIRECT)
@@ -323,7 +329,8 @@ task automatic receive_hdr_bt_message();
           message_selector=indicator?header.command[15:8]:(header.ccc_continue?direct_selector:0);
           expected_bytes=-1;
           if(indicator && message_ccc[7]) expected_bytes=0;
-          else if(message_ccc inside {[8'h02:8'h05],[8'h82:8'h85],8'h2c,8'h9c}) expected_bytes=0;
+          else if(message_ccc inside {[8'h02:8'h05],[8'h82:8'h85],8'h2c,8'h9c,
+                                      SETXTIME_BCAST,SETXTIME_DIRECT}) expected_bytes=0;
           else if(message_ccc inside {8'h09,8'h89,8'h9b} ||
                   bt_ccc_has_event_mask(message_ccc)) expected_bytes=2;
           if(accepted) begin
@@ -364,6 +371,14 @@ task automatic receive_hdr_bt_message();
       end
       notice.count=notice.data.size();
       notice.code=int'(status);
+      if(status==BT_OK && message_ccc===GETXTIME) timing_counter_overflow=0;
+      if(status==BT_OK && timing_control_enable && message_ccc inside {SETXTIME_BCAST,SETXTIME_DIRECT}) begin
+        octet_t subcommand;
+        subcommand=indicator?header.command[23:16]:header.command[7:0];
+        notice.side.push_back(subcommand);
+        if(valid_timing_subcommand(subcommand) && message_selector===0) apply_exchange_timing(subcommand);
+        else notice.code=int'(BT_FRAMING);
+      end
       if(status==BT_OK && header.read_en && message_ccc===RSTACT_DIRECT)
         reset_escalation=0;
       if(status==BT_OK && header.read_en && message_ccc===GETSTATUS && message_selector===0)

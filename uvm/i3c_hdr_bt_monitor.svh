@@ -119,6 +119,9 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
     end else if(hdr_header.ccc_continue) begin
       opcode=direct_opcode; defining_byte=direct_defining;
       if($isunknown(opcode) ||
+         (opcode===i3c_topology_pkg::SETXTIME_DIRECT &&
+          (hdr_header.read_en || hdr_header.command[31:8]!==0 ||
+           !i3c_topology_pkg::valid_timing_subcommand(hdr_header.command[7:0]))) ||
          ((opcode inside {i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::RSTACT_DIRECT}) &&
           (!hdr_header.read_en || !bt_query_selector_supported(opcode,defining_byte)))) status=BT_FRAMING;
     end else if(!$isunknown(direct_opcode)) status=BT_FRAMING;
@@ -129,7 +132,11 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
       for(int i=cursor;i<captured.size();i++) body.push_back(captured[i]);
       if((hdr_header.read_en && !body.size()) ||
          (hdr_header.address==7'h7e && !$isunknown(opcode) && opcode[7] && body.size()) ||
-         ((opcode inside {8'h2c,8'h9c}) && body.size()) ||
+         ((opcode inside {8'h2c,8'h9c,i3c_topology_pkg::SETXTIME_BCAST,
+                           i3c_topology_pkg::SETXTIME_DIRECT}) && body.size()) ||
+         (opcode===i3c_topology_pkg::SETXTIME_BCAST &&
+          (hdr_header.command[31:24]!==0 || defining_byte!==0 ||
+           !i3c_topology_pkg::valid_timing_subcommand(hdr_header.command[23:16]))) ||
          ((opcode inside {8'h9b,i3c_topology_pkg::SETBUSCON} || bt_ccc_is_topology(opcode)) &&
           !body.size())) status=BT_FRAMING;
       else begin

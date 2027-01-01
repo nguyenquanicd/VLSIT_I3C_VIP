@@ -78,6 +78,23 @@ endfunction
   bit [3:0] status_pending_irq=1;
   bit length_limits_enable;
   bit target_reset_enable,whole_target_reset_supported=1;
+  bit timing_control_enable,timing_mode0_enabled,timing_counter_overflow;
+  octet_t timing_frequency,timing_inaccuracy;
+
+  function automatic void apply_exchange_timing(input logic [7:0] subcommand);
+    timing_mode0_enabled=subcommand===TIMING_MODE0;
+    timing_counter_overflow=0;
+  endfunction
+
+  function automatic packet timing_response();
+    packet reply;
+    reply=new();
+    reply.data.push_back(8'h02);
+    reply.data.push_back({timing_counter_overflow,5'b0,timing_mode0_enabled,1'b0});
+    reply.data.push_back(timing_frequency);
+    reply.data.push_back(timing_inaccuracy);
+    return reply;
+  endfunction
   bit peripheral_reset_keeps_address=1;
   time peripheral_reset_recovery=1ms,whole_reset_recovery=1s;
   byte unsigned peripheral_reset_return='1,whole_reset_return='1;
@@ -730,6 +747,8 @@ endfunction
              (h[0] || $countones(group_addresses)>=group_capacity)) &&
            !(direct_pending && group_capacity && ccc==8'h9c && h[0]) &&
            !(direct_pending && ccc==MLANE_DIRECT && !mlane_ack(h,0)) &&
+           !(direct_pending && ccc inside {SETXTIME_DIRECT,GETXTIME} &&
+             (!timing_control_enable || h[0]!=(ccc==GETXTIME))) &&
            !(direct_pending && role_ccc(ccc) && (controller_capable() || handoff_selector_seen) &&
              (!h[0] || !role_read_supported(ccc))) &&
            !(direct_pending && group_capacity && ccc==GETCAPS && (!h[0] ||
@@ -743,7 +762,7 @@ endfunction
         @(negedge scl);
         // A different target may be first in a directed identity read.
         // Keep the CCC until the next repeated START or a terminating STOP.
-        if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,8'h91}) || directed_event_ccc(ccc) ||
+        if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME,8'h91}) || directed_event_ccc(ccc) ||
                               (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                               (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
@@ -782,7 +801,7 @@ endfunction
       private_regs=register_mode && private_sdr;
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
-        direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f}) || directed_event_ccc(ccc) ||
+        direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME}) || directed_event_ccc(ccc) ||
                        (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                        (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc);
       end
@@ -818,6 +837,8 @@ endfunction
               r=new();
               r.data.push_back(limit[15:8]); r.data.push_back(limit[7:0]);
               if(q.meta==8'h8c && bcr[2]) r.data.push_back(max_ibi_length);
+            end else if(timing_control_enable && q.meta==GETXTIME) begin
+              r=timing_response();
             end else if(target_reset_enable && q.meta==RSTACT_DIRECT) begin
               r=rstact_response(rstact_direct_selector);
             end else if((getstatus_enable || controller_capable()) && getstatus_format1 && q.meta==GETSTATUS) begin
@@ -952,6 +973,17 @@ endfunction
         if(!q.code && supported_bus_contexts[q.data[1][7:0]])
           active_bus_contexts[q.data[1][7:0]]=1;
       end
+      if(timing_control_enable && q.write && !enter_hdr &&
+         ((h==8'hfc && q.data.size() && q.data[0]==SETXTIME_BCAST) ||
+          (h!=8'hfc && q.meta==SETXTIME_DIRECT))) begin
+        int first;
+        first=h==8'hfc?1:0;
+        if(first) q.meta=SETXTIME_BCAST;
+        if(q.data.size()!=first+1 || !valid_timing_subcommand(q.data[first][7:0])) q.code=2;
+        if(!q.code) apply_exchange_timing(q.data[first][7:0]);
+      end
+      if(timing_control_enable && !q.write && q.meta==GETXTIME && q.count==4 && !q.code)
+        timing_counter_overflow=0;
       if(length_limits_enable && q.write && !enter_hdr) begin
         if(h==8'hfc && q.data.size() && q.data[0] inside {8'h09,8'h0a}) begin
           q.meta=q.data[0];
@@ -1157,7 +1189,7 @@ endfunction
       event_queue.delete();
       register_pointer=0;
       reset_length_limits();
-      active_bus_contexts='0;
+      active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT);
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
@@ -1189,7 +1221,7 @@ endfunction
        !(reset_mwl inside {[mwl_min:mwl_max]}) || !(reset_mrl inside {[mrl_min:mrl_max]})))
       $fatal(1,"Invalid I3C transfer length limits");
     running=1;
-    active_bus_contexts='0;
+    active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT);
     reset_length_limits();
     ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
     role_request_enabled=reset_role_request_enabled;
@@ -1229,7 +1261,7 @@ endfunction
       hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
-      active_bus_contexts='0;
+      active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT);
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       register_pointer=0;

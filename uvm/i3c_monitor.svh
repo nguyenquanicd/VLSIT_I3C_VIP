@@ -102,6 +102,17 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  function bit get_timing_information(output logic [31:0] timing_bytes);
+    timing_bytes='x;
+    if((hdr && !hdr_bt) || aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||
+       observed_ccc!==i3c_topology_pkg::GETXTIME || words.size()!=4) return 0;
+    if(hdr_bt ? hdr_bt_status!=BT_OK || terminated : ninth.size()!=4) return 0;
+    foreach(words[i])
+      if($isunknown(words[i][7:0]) || (!hdr_bt && ninth[i]!==bit'(i<3))) return 0;
+    timing_bytes={words[0][7:0],words[1][7:0],words[2][7:0],words[3][7:0]};
+    return 1;
+  endfunction
+
   function bit get_hdr_bt_reset_action(output logic [7:0] selector,value);
     selector='x; value='x;
     if(!hdr_bt || aborted_by_reset || malformed || !read_en || header_ack!==1 ||
@@ -458,7 +469,9 @@ class i3c_monitor extends uvm_monitor;
       return;
     end
     if(item.repeated_end && !item.malformed && item.read_en &&
-       cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f,8'h90,8'h94,8'h95,i3c_topology_pkg::MLANE_DIRECT}) begin
+       cmd inside {8'h8b,8'h8c,8'h8d,8'h8e,8'h8f,8'h90,8'h94,8'h95,
+                   i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::GETXTIME,
+                   i3c_topology_pkg::SETXTIME_DIRECT}) begin
       pending_ccc=cmd; pending_defining=selector;
     end
     if(item.repeated_end && !item.malformed && cmd inside {8'h9a,8'h9b,8'h9c,i3c_topology_pkg::MLANE_DIRECT}) begin

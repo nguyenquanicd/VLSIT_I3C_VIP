@@ -476,7 +476,7 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     input bt_messages_t following,input int unsigned cycle_budget,input time pattern_hold,
     output bt_message_results_t results,output bt_status_t status,
     input bt_ccc_payloads_t ccc_payloads={},input bit [127:0] occupied_addresses='0,
-    input octet_t defining_byte=0);
+    input octet_t defining_byte=0,subcommand=0);
   bt_message_t msg;
   bit [127:0] selected_targets;
   bit supplied_payload;
@@ -484,6 +484,9 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   results.delete(); status=BT_BAD_ARGUMENT;
   if(!bt_supports_ccc(opcode) || !bt_query_selector_supported(opcode,defining_byte) ||
      !valid_hdr_bt_format(coding_format) || !endpoints.size()) return;
+  if(opcode inside {SETXTIME_BCAST,SETXTIME_DIRECT}) begin
+    if(!valid_timing_subcommand(subcommand)) return;
+  end else if(subcommand) return;
   if(!opcode[7] && (endpoints.size()!=1 || endpoints[0].address!=7'h7e)) return;
   if(opcode==8'h9b) foreach(endpoints[i]) begin
     if(selected_targets[endpoints[i].address]) return;
@@ -514,12 +517,14 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   if(opcode[7]) foreach(endpoints[i]) begin
     if(!legal_da(endpoints[i].address) || !valid_hdr_bt_format(endpoints[i].format) ||
        endpoints[i].format[7:3]!=coding_format[7:3] ||
-       ((bt_ccc_is_read(opcode) || opcode==8'h9b) && group_members.exists(endpoints[i].address))) return;
+       ((bt_ccc_is_read(opcode) || opcode inside {8'h9b,SETXTIME_DIRECT}) &&
+        group_members.exists(endpoints[i].address))) return;
   end
   foreach(following[i])
     if(following[i].header.ccc_continue || following[i].header.address==7'h7e) return;
   msg.header='0;
-  msg.header.address=7'h7e; msg.header.command={16'b0,defining_byte,opcode};
+  msg.header.address=7'h7e;
+  msg.header.command={8'b0,(opcode==SETXTIME_BCAST?subcommand:8'b0),defining_byte,opcode};
   msg.format=common_hdr_bt_format(coding_format);
   if(opcode==8'h09) begin
     if($isunknown(endpoints[0].max_write_length) || !endpoints[0].max_write_length) return;
@@ -534,6 +539,7 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     foreach(endpoints[i]) begin
       msg.header='0;
       msg.header.address=endpoints[i].address; msg.header.ccc_continue=1;
+      if(opcode==SETXTIME_DIRECT) msg.header.command[7:0]=subcommand;
       msg.format=endpoints[i].format; msg.write_bytes.delete();
       if(opcode==8'h89) begin
         if($isunknown(endpoints[i].max_write_length) || !endpoints[i].max_write_length) return;

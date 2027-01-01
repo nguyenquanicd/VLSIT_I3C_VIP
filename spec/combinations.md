@@ -168,3 +168,7 @@ See [HDR-BT bus context announcements](bus_context.md#hdr-bt-broadcast-context).
 ## HDR-BT reset action reads
 
 See [Read I3C reset action and recovery timing in HDR-BT](hdr_bt_reset_reads.md). Runtime qualification remains NOT_RUN.
+
+## SDR and HDR-BT exchange timing commands
+
+See [I3C exchange timing commands in SDR and HDR-BT](exchange_timing_cccs.md). Runtime qualification remains NOT_RUN.
