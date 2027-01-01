@@ -471,6 +471,25 @@ task automatic hdr_bt_read(input address_t address,input octet_t format,
                      max_bytes,cycle_budget,max_delay_bytes,exit_hold,payload,ignored,status);
 endtask
 
+task automatic fetch_pending_read_hdr_bt(input pending_read_notice_t notice,
+    input octet_t format,input logic [31:0] command,input bit crc32,
+    input int unsigned expected_bytes,cycle_budget,input time exit_hold,
+    output bt_bytes_t payload,output bt_status_t status);
+  int unsigned wire_bytes;
+  payload.delete();
+  status=BT_BAD_ARGUMENT;
+  if($isunknown({notice.source,command,expected_bytes}) || !is_pending_read_mdb(notice.mdb) ||
+     !expected_bytes || expected_bytes>32'h7ffffffe) return;
+  wire_bytes=expected_bytes+(expected_bytes%2);
+  hdr_bt_read(notice.source,format,command,crc32,0,wire_bytes,cycle_budget,exit_hold,payload,status);
+  if(status!=BT_OK) return;
+  if(payload.size()!=wire_bytes ||
+     (expected_bytes%2 && payload[wire_bytes-1]!==8'h00)) begin
+    payload.delete();
+    status=BT_FRAMING;
+  end else if(expected_bytes%2) void'(payload.pop_back());
+endtask
+
 // Event, activity and transfer-limit commands share the CCC transport.
 task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoints_t endpoints,
     input bt_messages_t following,input int unsigned cycle_budget,input time pattern_hold,

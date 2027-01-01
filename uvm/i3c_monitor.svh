@@ -210,6 +210,20 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  function bit get_pending_read_hdr_bt(input i3c_topology_pkg::pending_read_notice_t notice,
+      input logic [31:0] command,input int unsigned expected_bytes,output bt_bytes_t payload);
+    payload.delete();
+    if(!hdr_bt || aborted_by_reset || malformed || terminated || rejected || !has_crc ||
+       hdr_bt_status!=BT_OK || read_en!==1 || header_ack!==1 || !$isunknown(observed_ccc) ||
+       $isunknown({notice.source,command,expected_bytes}) ||
+       !i3c_topology_pkg::is_pending_read_mdb(notice.mdb) || !expected_bytes ||
+       address!=={3'b0,notice.source} || hdr_bt_command!==command ||
+       words.size()!=64'(expected_bytes)+(expected_bytes%2)) return 0;
+    if(expected_bytes%2 && words[words.size()-1]!==0) return 0;
+    for(int i=0;i<expected_bytes;i++) payload.push_back(words[i][7:0]);
+    return 1;
+  endfunction
+
   function bit get_timing_information(output logic [31:0] timing_bytes);
     timing_bytes='x;
     if((hdr && !hdr_bt) || aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||

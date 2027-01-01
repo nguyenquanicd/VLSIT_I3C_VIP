@@ -306,7 +306,8 @@ endfunction
     max_ibi_length=reset_mibi;
   endfunction
   typedef struct {
-    bit hot,role_request,timed,pending_read;
+    bit hot,role_request,timed,pending_read,pending_hdr_bt;
+    logic [31:0] pending_command;
     int unsigned timing_epoch;
     realtime event_ns;
     byte unsigned payload[$];
@@ -315,12 +316,25 @@ endfunction
   } event_request_t;
   event_request_t event_queue[$];
   bit pending_read_support,pending_read_notifications_enabled,pending_read_active;
+  bit pending_read_hdr_bt;
+  logic [31:0] pending_read_command;
   octet_t pending_read_mdb;
   byte unsigned pending_read_data[$];
 
   function automatic void clear_pending_read();
     pending_read_active=0;
+    pending_read_hdr_bt=0;
+    pending_read_command=0;
     pending_read_data.delete();
+  endfunction
+
+  function automatic packet take_pending_read();
+    packet response;
+    response=new();
+    response.id=32'(pending_read_mdb);
+    foreach(pending_read_data[i]) response.data.push_back(32'(pending_read_data[i]));
+    clear_pending_read();
+    return response;
   endfunction
   bit [6:0] dynamic_addr;
   bit assigned,daa,direct_pending;
@@ -975,7 +989,8 @@ endfunction
            !(direct_pending && directed_activity_ccc(ccc) && h[0]) &&
            !(direct_pending && ccc==SETBRGTGT && (!bridge_enable || h[0])) &&
            !(direct_pending && ccc==SETROUTE && (!routing_enable || h[0])) &&
-           !(h[0] && !direct_pending && pending_read_active && length_limits_enable &&
+           !(h[0] && !direct_pending && pending_read_active && !pending_read_hdr_bt &&
+             length_limits_enable &&
              pending_read_data.size()>max_read_length) &&
            !(direct_pending && (bridge_enable || routing_enable) && ccc inside {8'h9b,8'h9c}) &&
            !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready ||
@@ -1067,12 +1082,11 @@ endfunction
               r=route_read_results[route_id].pop_front();
               if(!route_read_results[route_id].size()) route_read_results.delete(route_id);
               q.side[1]=r.id;
-            end else if(private_sdr && h[7:1]==dynamic_addr && pending_read_active) begin
-              r=new();
-              foreach(pending_read_data[i]) r.data.push_back(32'(pending_read_data[i]));
-              q.side.push_back(32'(pending_read_mdb));
+            end else if(private_sdr && h[7:1]==dynamic_addr && pending_read_active &&
+                        !pending_read_hdr_bt) begin
+              r=take_pending_read();
+              q.side.push_back(r.id);
               private_regs=0;
-              clear_pending_read();
             end else if(private_regs) begin
               r=new();
               for(int i=0;i<read_bytes;i++)
@@ -1386,15 +1400,20 @@ endfunction
   endfunction
 
   function automatic bit queue_pending_read(input logic [7:0] mdb,
-      input byte unsigned context_bytes[$],data[$],input int unsigned retries=0);
+      input byte unsigned context_bytes[$],data[$],input int unsigned retries=0,
+      input bit use_hdr_bt=0,input logic [31:0] hdr_command=0);
     event_request_t e;
     if(rst_n!==1 || !assigned || !legal_da(dynamic_addr) || !bcr[2] ||
        !pending_read_support || !pending_read_notifications_enabled || pending_read_active ||
        !is_pending_read_mdb(mdb) || !data.size() ||
+       (use_hdr_bt && (!hdr_bt_enable || $isunknown(hdr_command) ||
+                       data.size()+(data.size()%2)>hdr_bt_max_bytes)) ||
        (length_limits_enable && (data.size()>max_read_length ||
                                  (max_ibi_length && context_bytes.size()+1>max_ibi_length)))) return 0;
     foreach(event_queue[i]) if(event_queue[i].pending_read) return 0;
     e.hot=0; e.role_request=0; e.timed=0; e.pending_read=1;
+    e.pending_hdr_bt=use_hdr_bt;
+    e.pending_command=hdr_command;
     e.payload=context_bytes;
     e.payload.push_front(mdb);
     e.read_bytes=data;
@@ -1501,6 +1520,8 @@ endfunction
           @(posedge scl);
           if(e.pending_read && i==0) begin
             pending_read_active=1;
+            pending_read_hdr_bt=e.pending_hdr_bt;
+            pending_read_command=e.pending_command;
             pending_read_mdb=e.payload[0];
             pending_read_data=e.read_bytes;
           end

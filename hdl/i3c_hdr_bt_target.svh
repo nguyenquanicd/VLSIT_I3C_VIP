@@ -39,13 +39,14 @@ endtask
 // Parse the first six header bytes before deciding whether to drive the ACK slot.
 task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector,
                                     output bt_header_t header,output octet_t format,
-                                    output bit accepted,output packet response);
+                                    output bit accepted,output packet response,
+                                    output bit pending_read_selected);
   bt_samples_t samples,preview;
   bt_edges_t transition;
   bt_status_t status;
   int lanes,cursor;
-  bit group_address,addressed;
-  format=0; accepted=0; response=null;
+  bit group_address,addressed,pending_match;
+  format=0; accepted=0; response=null; pending_read_selected=0;
   if(!hdr_bt_enable) return;
   lanes=bt_header_lanes(hdr_bt_dynamic_format);
   repeat(6*8/lanes) sample_hdr_bt_edge(samples);
@@ -99,8 +100,14 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
     end
   end else begin
     accepted=accepted && addressed && $isunknown(direct_ccc);
-    if(accepted && header.read_en)
-      accepted=!group_address && by_key.exists(hdr_bt_read_key(header.address,header.command));
+    if(accepted && header.read_en) begin
+      pending_match=!group_address && pending_read_active && pending_read_hdr_bt &&
+                    header.address==dynamic_addr && header.command===pending_read_command;
+      if(pending_match)
+        accepted=(!length_limits_enable || pending_read_data.size()<=max_read_length) &&
+                 pending_read_data.size()+(pending_read_data.size()%2)<=hdr_bt_max_bytes;
+      else accepted=!group_address && by_key.exists(hdr_bt_read_key(header.address,header.command));
+    end
   end
   sample_hdr_bt_edge(samples);  // Park1 rising edge.
   if(accepted && samples[samples.size()-1][0]===1) begin
@@ -130,6 +137,9 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
           if(direct_ccc==8'h8c && bcr[2]) response.data.push_back(max_ibi_length);
         end
         if(response.data.size()%2) response.data.push_back(0);
+      end else if(pending_match) begin
+        response=take_pending_read();
+        pending_read_selected=1;
       end else accepted=take_key(hdr_bt_read_key(header.address,header.command),response);
     end
     if(!accepted && header.target_clock) hdr_bt_scl_oe=0;
@@ -333,7 +343,7 @@ task automatic receive_hdr_bt_message();
     bt_header_t header;
     bt_bytes_t bytes_q;
     octet_t format;
-    bit accepted,data_started,body_completed,restart,indicator;
+    bit accepted,data_started,body_completed,restart,indicator,pending_read_selected;
     logic [7:0] message_ccc,message_selector;
     int expected_bytes;
     bt_status_t status;
@@ -341,7 +351,8 @@ task automatic receive_hdr_bt_message();
     fork begin
       fork
         begin
-          hdr_bt_header_target(direct_ccc,direct_selector,header,format,accepted,response);
+          hdr_bt_header_target(direct_ccc,direct_selector,header,format,accepted,response,
+                               pending_read_selected);
           indicator=header.address==7'h7e && !header.read_en && !header.ccc_continue;
           message_ccc=indicator?header.command[7:0]:(header.ccc_continue?direct_ccc:'x);
           message_selector=indicator?header.command[15:8]:(header.ccc_continue?direct_selector:0);
@@ -378,6 +389,7 @@ task automatic receive_hdr_bt_message();
       notice.side.push_back(format);
       notice.side.push_back(int'(header.crc32));
       if(!$isunknown(message_ccc)) notice.side.push_back(message_selector);
+      if(pending_read_selected) notice.side.push_back(response.id);
       if(!body_completed)
         status=(data_started || expected_bytes>0 || bt_ccc_is_topology(message_ccc) ||
                 bt_ccc_has_endpoint_table(message_ccc) ||

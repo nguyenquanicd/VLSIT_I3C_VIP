@@ -1,4 +1,4 @@
-# I3C SDR Pending Read Notification
+# I3C Pending Read Notification
 
 Configure an assigned Target with `pending_read_support=1` and BCR bit 2 set. GETCAPS advertises the contract in GETCAP3 bit 6. After the bench has negotiated the vendor-specific enable policy, set `pending_read_notifications_enabled=1`. Ordinary IBI admission still follows ENEC and DISEC.
 
@@ -10,6 +10,14 @@ On the Controller, call `receive_pending_read` with a mask of negotiated Targets
 
 Controller status 8 means an accepted IBI carried a different MDB group. An IBI context truncated by the capture limit still arms the read obligation and sets `context_truncated`. If the MDB is valid and a later IBI sample is corrupt, the Controller keeps the notice and reports IBI status 5. The fetch reports status 4 if its read limit cuts off a payload with more data. The passive `get_pending_read_notice` accessor decodes a transaction already identified as a target-initiated IBI.
 
-This profile serves the follow-up read in SDR. Runtime qualification remains NOT_RUN.
+## HDR-BT follow-up
+
+Select the HDR-BT contract by passing `use_hdr_bt=1` and the negotiated 32-bit read command to `queue_pending_read`. The notification still travels as an SDR IBI. The Target reserves its staged data for the private HDR-BT read at its dynamic address with that command. SDR reads and unrelated HDR-BT commands use their ordinary response policies. The matching read consumes the staged data after the header is accepted, so a read that fails later can require a new notification.
+
+After `receive_pending_read`, call `fetch_pending_read_hdr_bt` with the notice, active format, negotiated command, CRC choice and exact logical byte count. Obtain the count from the private contract, such as from the IBI context. The controller sets an even wire read bound and strips a required zero pad from a CRC-verified odd-length response. A wire-length or pad mismatch returns `BT_FRAMING`. The passive `get_pending_read_hdr_bt` accessor can correlate a captured generic read against the same notice, command and length.
+
+For immediate fetch in UVM, set `p_use_hdr_bt=1` on `i3c_pending_read_seq` and supply `p_hdr_format`, `p_hdr_command` and `p_crc32` as negotiated. In this mode `p_max_read_bytes` carries the exact logical byte count. `p_hdr_status` returns the HDR-BT result alongside the SDR `p_ibi_status`.
+
+Runtime qualification remains NOT_RUN.
 
 [MIPI I3C Basic v1.2, Pending Read Notification](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=93)
