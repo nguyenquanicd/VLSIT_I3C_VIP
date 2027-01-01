@@ -56,3 +56,7 @@ See [HDR-BT topology announcements](hdr_bt_topology.md). Runtime qualification r
 ## HDR-BT bus context announcements
 
 See [HDR-BT bus context announcements](bus_context.md#hdr-bt-broadcast-context). Runtime qualification remains NOT_RUN.
+
+## HDR-BT reset action reads
+
+See [Read I3C reset action and recovery timing in HDR-BT](hdr_bt_reset_reads.md). Runtime qualification remains NOT_RUN.

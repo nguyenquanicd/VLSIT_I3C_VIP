@@ -563,7 +563,7 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
       int logical_length;
       logical_length=bt_ccc_logical_length(opcode,results[i].read_bytes.size(),defining_byte);
       if(logical_length<0 ||
-         (opcode===MLANE_DIRECT && logical_length<results[i].read_bytes.size() &&
+         ((opcode inside {MLANE_DIRECT,RSTACT_DIRECT}) && logical_length<results[i].read_bytes.size() &&
           results[i].read_bytes[results[i].read_bytes.size()-1]!==0)) begin
         results[i].read_bytes.delete(); results[i].status=BT_FRAMING;
         if(status inside {BT_OK,BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) status=BT_FRAMING;

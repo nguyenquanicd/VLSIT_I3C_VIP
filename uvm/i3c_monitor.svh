@@ -102,6 +102,17 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  function bit get_hdr_bt_reset_action(output logic [7:0] selector,value);
+    selector='x; value='x;
+    if(!hdr_bt || aborted_by_reset || malformed || !read_en || header_ack!==1 ||
+       observed_ccc!==i3c_topology_pkg::RSTACT_DIRECT ||
+       !bt_query_selector_supported(observed_ccc,observed_defining) ||
+       hdr_bt_status!=BT_OK || terminated || words.size()!=1 ||
+       $isunknown(words[0][7:0])) return 0;
+    selector=observed_defining; value=words[0][7:0];
+    return 1;
+  endfunction
+
   function bit get_status_word(output logic [15:0] word);
     word='x;
     if((hdr && !hdr_bt) || aborted_by_reset || malformed || observed_ccc!==8'h90 ||

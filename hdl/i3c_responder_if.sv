@@ -97,11 +97,27 @@ endfunction
     return selector inside {0,1} || (selector==2 && whole_target_reset_supported);
   endfunction
 
+  function automatic bit rstact_read_supported(input logic [7:0] selector);
+    if($isunknown(selector)) return 0;
+    return rstact_action_supported(selector) || selector==8'h81 ||
+           (selector==8'h82 && whole_target_reset_supported);
+  endfunction
+
   function automatic bit rstact_target_ack(input bit rd);
     if(!rstact_direct_valid) return 0;
-    if(rstact_action_supported(rstact_direct_selector)) return 1;
-    return rd && (rstact_direct_selector==8'h81 ||
-                  (rstact_direct_selector==8'h82 && whole_target_reset_supported));
+    return rd?rstact_read_supported(rstact_direct_selector):
+              rstact_action_supported(rstact_direct_selector);
+  endfunction
+
+  function automatic packet rstact_response(input octet_t selector);
+    packet reply;
+    reply=new();
+    case(selector)
+      8'h81: reply.data.push_back(peripheral_reset_return);
+      8'h82: reply.data.push_back(whole_reset_return);
+      default: reply.data.push_back(reset_action_valid?reset_action:8'h80);
+    endcase
+    return reply;
   endfunction
 
   // The detector can still trigger while the SDR or HDR service is blocked.
@@ -802,13 +818,8 @@ endfunction
               r=new();
               r.data.push_back(limit[15:8]); r.data.push_back(limit[7:0]);
               if(q.meta==8'h8c && bcr[2]) r.data.push_back(max_ibi_length);
-            end else if(target_reset_enable && q.meta==8'h9a) begin
-              r=new();
-              case(rstact_direct_selector)
-                8'h81: r.data.push_back(peripheral_reset_return);
-                8'h82: r.data.push_back(whole_reset_return);
-                default: r.data.push_back(reset_action_valid?reset_action:8'h80);
-              endcase
+            end else if(target_reset_enable && q.meta==RSTACT_DIRECT) begin
+              r=rstact_response(rstact_direct_selector);
             end else if((getstatus_enable || controller_capable()) && getstatus_format1 && q.meta==GETSTATUS) begin
               r=read_target_information(GETSTATUS);
             end else if(enable_hdr && q.meta==8'he0) begin

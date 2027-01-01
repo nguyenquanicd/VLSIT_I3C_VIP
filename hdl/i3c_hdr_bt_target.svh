@@ -81,6 +81,9 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
            (direct_selector!=ML_GROUP_CAPS || group_capacity!=0) &&
            (direct_selector!=ML_GROUP_REPORT || separate_group_ml))
           response=read_mlane(direct_selector);
+      end else if(direct_ccc===RSTACT_DIRECT) begin
+        if(target_reset_enable && rstact_read_supported(direct_selector))
+          response=rstact_response(direct_selector);
       end else response=read_target_information(direct_ccc,direct_selector);
       accepted=response!=null && response.data.size()!=0;
       if(accepted && direct_ccc===MLANE_DIRECT)
@@ -361,6 +364,8 @@ task automatic receive_hdr_bt_message();
       end
       notice.count=notice.data.size();
       notice.code=int'(status);
+      if(status==BT_OK && header.read_en && message_ccc===RSTACT_DIRECT)
+        reset_escalation=0;
       if(status==BT_OK && header.read_en && message_ccc===GETSTATUS && message_selector===0)
         status_protocol_error=0;
       if(status==BT_OK && message_ccc inside {[8'h02:8'h05],[8'h82:8'h85]})

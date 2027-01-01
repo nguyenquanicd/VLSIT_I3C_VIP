@@ -69,3 +69,7 @@ See [Implement I3C group addressing and multicast writes](group_addressing.md). 
 ## Passive group and reset inventory
 
 See [Track I3C group addressing and target reset on the passive bus](passive_group_reset.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT reset action reads
+
+See [Read I3C reset action and recovery timing in HDR-BT](hdr_bt_reset_reads.md). Runtime qualification remains NOT_RUN.

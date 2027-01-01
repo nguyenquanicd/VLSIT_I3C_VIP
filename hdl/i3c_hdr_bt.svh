@@ -39,7 +39,7 @@ package i3c_hdr_bt_pkg;
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
     return opcode inside {[8'h00:8'h05], [8'h80:8'h85], DEFTGTS, DEFGRPA, SETBUSCON, [8'h09:8'h0a], [8'h89:8'h8c],
-                          8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT};
+                          8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT,RSTACT_DIRECT};
   endfunction
 
   function automatic bit bt_has_context_length(input int unsigned wire_count,context_data_count,
@@ -83,10 +83,12 @@ package i3c_hdr_bt_pkg;
   endfunction
 
   function automatic bit bt_ccc_is_read(input logic [7:0] opcode);
-    return opcode inside {8'h8b,8'h8c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT};
+    return opcode inside {8'h8b,8'h8c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT,RSTACT_DIRECT};
   endfunction
 
   function automatic bit bt_query_selector_supported(input logic [7:0] opcode,selector);
+    if(opcode===RSTACT_DIRECT)
+      return !$isunknown(selector) && selector inside {8'h00,8'h01,8'h02,8'h81,8'h82};
     if(opcode===MLANE_DIRECT)
       return !$isunknown(selector) && selector inside {ML_FORMATS,ML_HDR_BT,ML_GROUP_CAPS,ML_GROUP_REPORT};
     return selector===0 ||
@@ -129,7 +131,7 @@ package i3c_hdr_bt_pkg;
           default: return -1;
         endcase
       end
-      8'h8e,8'h8f: return wire_count==2?1:-1;
+      8'h8e,8'h8f,RSTACT_DIRECT: return wire_count==2?1:-1;
       GETSTATUS,8'h8b: return wire_count==2?2:-1;
       GETMXDS: begin
         if(selector===ROLE_SELECTOR) return wire_count==2?1:-1;

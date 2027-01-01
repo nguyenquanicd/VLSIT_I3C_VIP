@@ -11,6 +11,7 @@ package i3c_topology_pkg;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
   localparam octet_t GETSTATUS=8'h90, GETMXDS=8'h94, GETCAPS=8'h95, ROLE_SELECTOR=8'h91;
+  localparam octet_t RSTACT_DIRECT=8'h9a;
   localparam octet_t MLANE_BCAST=8'h2d, MLANE_DIRECT=8'h9d;
   localparam octet_t ML_FORMATS=8'hff, ML_RESET=8'h7f, ML_HDR_BT=8'h23;
   localparam octet_t ML_GROUP_CAPS=8'h9b, ML_GROUP_REPORT=8'h9c;

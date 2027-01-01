@@ -216,3 +216,7 @@ See [HDR-BT MLANE queries](spec/hdr_bt_mlane_get.md). Runtime qualification rema
 ## HDR-BT topology announcements
 
 See [HDR-BT topology announcements](spec/hdr_bt_topology.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT reset action reads
+
+See [Read I3C reset action and recovery timing in HDR-BT](spec/hdr_bt_reset_reads.md). Runtime qualification remains NOT_RUN.

@@ -72,7 +72,8 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
                      bt_ccc_logical_length(opcode,bytes_q.size(),selector);
       if(logical_length<0 ||
          (bt_ccc_is_topology(opcode) && terminated) ||
-         (opcode===i3c_topology_pkg::MLANE_DIRECT && logical_length<bytes_q.size() &&
+         ((opcode inside {i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::RSTACT_DIRECT}) &&
+          logical_length<bytes_q.size() &&
           bytes_q[bytes_q.size()-1]!==0)) return BT_FRAMING;
       if(logical_length<bytes_q.size()) void'(bytes_q.pop_back());
     end
@@ -118,7 +119,7 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
     end else if(hdr_header.ccc_continue) begin
       opcode=direct_opcode; defining_byte=direct_defining;
       if($isunknown(opcode) ||
-         (opcode===i3c_topology_pkg::MLANE_DIRECT &&
+         ((opcode inside {i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::RSTACT_DIRECT}) &&
           (!hdr_header.read_en || !bt_query_selector_supported(opcode,defining_byte)))) status=BT_FRAMING;
     end else if(!$isunknown(direct_opcode)) status=BT_FRAMING;
     item.observed_ccc=opcode; item.observed_defining=defining_byte;
