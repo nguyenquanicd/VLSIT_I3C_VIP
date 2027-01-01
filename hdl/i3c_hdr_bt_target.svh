@@ -71,7 +71,9 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,
              bt_supports_ccc(direct_ccc) && direct_ccc[7] && header.command==0 &&
              !header.target_clock && header.read_en==(direct_ccc inside {8'h8b,8'h8c}) &&
              !(header.read_en && group_address) &&
-             (!(direct_ccc inside {[8'h89:8'h8c]}) || length_limits_enable);
+             (!(direct_ccc inside {[8'h89:8'h8c]}) || length_limits_enable) &&
+             (!(direct_ccc inside {8'h9b,8'h9c}) || group_capacity!=0) &&
+             (direct_ccc!=8'h9b || (!group_address && $countones(group_addresses)<group_capacity));
   end else begin
     accepted=accepted && addressed && $isunknown(direct_ccc);
     if(accepted && header.read_en)
@@ -153,6 +155,8 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   foreach(verify_edges[i]) preview.push_back(verify_edges[i].value);
   status=bt_decode_payload(header,format,preview,payload,terminated,delayed);
   logical_length=bt_ccc_logical_length(message_ccc,payload.size());
+  if(message_ccc===8'h9b && (terminated || logical_length!=1 || !valid_group_assignment(payload[0])))
+    status=BT_FRAMING;
   if(payload.size()>hdr_bt_max_bytes ||
      (expected_bytes>=0 && (terminated || payload.size()!=expected_bytes)) ||
      (bt_ccc_has_event_mask(message_ccc) && (terminated || logical_length<0)) ||
@@ -304,8 +308,9 @@ task automatic receive_hdr_bt_message();
           message_ccc=indicator?header.command[7:0]:(header.ccc_continue?direct_ccc:'x);
           expected_bytes=-1;
           if(indicator && message_ccc[7]) expected_bytes=0;
-          else if(message_ccc inside {[8'h02:8'h05],[8'h82:8'h85]}) expected_bytes=0;
-          else if(message_ccc inside {8'h09,8'h89} || bt_ccc_has_event_mask(message_ccc)) expected_bytes=2;
+          else if(message_ccc inside {[8'h02:8'h05],[8'h82:8'h85],8'h2c,8'h9c}) expected_bytes=0;
+          else if(message_ccc inside {8'h09,8'h89,8'h9b} ||
+                  bt_ccc_has_event_mask(message_ccc)) expected_bytes=2;
           if(accepted) begin
             if(header.read_en) begin
               data_started=1;
@@ -341,6 +346,20 @@ task automatic receive_hdr_bt_message();
       notice.code=int'(status);
       if(status==BT_OK && message_ccc inside {[8'h02:8'h05],[8'h82:8'h85]})
         bus_activity_hint=2'(message_ccc[6:0]-7'h02);
+      if(status==BT_OK && group_capacity) begin
+        case(message_ccc)
+          8'h9b: begin
+            add_group_assignment(bytes_q[0][7:1]);
+            advertised_topology.membership_added(bytes_q[0][7:1]);
+          end
+          8'h9c: begin
+            clear_group_assignments(group_addresses[header.address],header.address);
+            advertised_topology.membership_reset(header.address);
+          end
+          8'h2c: begin clear_group_assignments(0,0); advertised_topology.clear(); end
+          default: ;
+        endcase
+      end
       if(status==BT_OK && bt_ccc_has_event_mask(message_ccc))
         apply_target_event_mask(notice.data[0][7:0],!message_ccc[0]);
       if(status==BT_OK && length_limits_enable && message_ccc inside {8'h09,8'h89,8'h0a,8'h8a}) begin

@@ -38,7 +38,8 @@ package i3c_hdr_bt_pkg;
   typedef bt_ccc_endpoint_t bt_ccc_endpoints_t[$];
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
-    return opcode inside {[8'h00:8'h05], [8'h80:8'h85], [8'h09:8'h0a], [8'h89:8'h8c]};
+    return opcode inside {[8'h00:8'h05], [8'h80:8'h85], [8'h09:8'h0a], [8'h89:8'h8c],
+                          8'h2c,8'h9b,8'h9c};
   endfunction
 
   function automatic bit bt_ccc_has_event_mask(input logic [7:0] opcode);
@@ -51,7 +52,7 @@ package i3c_hdr_bt_pkg;
 
   // A CCC's semantics resolve meaningful bytes within the final wire pair.
   function automatic int bt_ccc_logical_length(input logic [7:0] opcode,input int wire_count);
-    if(bt_ccc_has_event_mask(opcode)) return wire_count==2?1:-1;
+    if(bt_ccc_has_event_mask(opcode) || opcode===8'h9b) return wire_count==2?1:-1;
     if(bt_ccc_has_read_limit(opcode))
       return wire_count==4?3:(wire_count==2?2:-1);
     return wire_count;

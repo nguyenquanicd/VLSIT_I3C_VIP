@@ -36,3 +36,7 @@ Runtime qualification remains NOT_RUN.
 ## HDR-BT event and read-limit commands
 
 See [HDR-BT event and read-limit commands](hdr_bt_event_limits.md). Runtime qualification remains NOT_RUN.
+
+## Group membership in HDR-BT
+
+See [Group membership in HDR-BT](hdr_bt_groups.md). Runtime qualification remains NOT_RUN.

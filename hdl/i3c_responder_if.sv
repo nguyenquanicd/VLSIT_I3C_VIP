@@ -214,6 +214,27 @@ endfunction
   octet_t hdr_bt_dynamic_format,hdr_bt_group_formats[address_t];
   logic [7:0] mlane_selector;
 
+  function automatic bit valid_group_assignment(input logic [7:0] encoded_address);
+    return !$isunknown(encoded_address) && !encoded_address[0] &&
+           legal_da(encoded_address[7:1]) &&
+           !(encoded_address[7:1] inside {dynamic_addr,static_addr});
+  endfunction
+
+  function automatic void add_group_assignment(input address_t address);
+    if(mlane_enabled && separate_group_ml && !group_addresses[address])
+      hdr_bt_group_formats[address]=common_hdr_bt_format(hdr_bt_dynamic_format);
+    group_addresses[address]=1;
+  endfunction
+
+  function automatic void clear_group_assignments(input bit one_group,input address_t address);
+    if(one_group) begin
+      group_addresses[address]=0;
+      hdr_bt_group_formats.delete(address);
+    end else begin
+      group_addresses='0; hdr_bt_group_formats.delete();
+    end
+  endfunction
+
   function automatic bit configure_mlane(input ml_formats_t formats,input bit separate);
     if(running || !formats[0] || group_capacity>15 || (separate && !group_capacity)) return 0;
     for(int i=0;i<256;i++) if(formats[i] && !valid_hdr_bt_format(octet_t'(i))) return 0;
@@ -864,24 +885,13 @@ endfunction
       end
       if(group_capacity && q.write && !q.code && !enter_hdr) begin
         if(q.meta==8'h9b) begin
-          if(q.data.size()!=1 || $isunknown(q.data[0][7:0]) ||
-             q.data[0][0] || !legal_da(q.data[0][7:1]) ||
-             q.data[0][7:1] inside {dynamic_addr,static_addr}) q.code=2;
-          else begin
-            if(mlane_enabled && separate_group_ml && !group_addresses[q.data[0][7:1]])
-              hdr_bt_group_formats[q.data[0][7:1]]=common_hdr_bt_format(hdr_bt_dynamic_format);
-            group_addresses[q.data[0][7:1]]=1;
-          end
+          if(q.data.size()!=1 || !valid_group_assignment(q.data[0][7:0])) q.code=2;
+          else add_group_assignment(q.data[0][7:1]);
         end else if(q.meta==8'h9c) begin
           if(q.data.size()) q.code=2;
-          else if(group_match) begin
-            group_addresses[h[7:1]]=0;
-            hdr_bt_group_formats.delete(h[7:1]);
-          end else begin
-            group_addresses='0; hdr_bt_group_formats.delete();
-          end
+          else clear_group_assignments(group_match,h[7:1]);
         end else if(h==8'hfc && q.data.size()==1 && q.data[0]==8'h2c) begin
-          group_addresses='0; hdr_bt_group_formats.delete();
+          clear_group_assignments(0,0);
           q.meta=8'h2c;
         end
       end

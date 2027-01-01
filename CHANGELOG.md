@@ -185,3 +185,7 @@ See [HDR-BT Common Command Codes](spec/hdr_bt_ccc.md). Runtime qualification rem
 ## HDR-BT event and read-limit commands
 
 See [HDR-BT event and read-limit commands](spec/hdr_bt_event_limits.md). Runtime qualification remains NOT_RUN.
+
+## Group membership in HDR-BT
+
+See [Group membership in HDR-BT](spec/hdr_bt_groups.md). Runtime qualification remains NOT_RUN.
