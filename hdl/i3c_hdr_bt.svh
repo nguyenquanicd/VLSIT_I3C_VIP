@@ -5,6 +5,7 @@ package i3c_hdr_bt_pkg;
 
   typedef logic [7:0] bt_byte_t;
   typedef bt_byte_t bt_bytes_t[$];
+  typedef bt_bytes_t bt_ccc_payloads_t[$];
   typedef struct packed {
     logic [3:0] value;
     bit [3:0] drive;
@@ -37,7 +38,23 @@ package i3c_hdr_bt_pkg;
   typedef bt_ccc_endpoint_t bt_ccc_endpoints_t[$];
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
-    return opcode inside {[8'h02:8'h05], [8'h82:8'h85], 8'h09,8'h89,8'h8b};
+    return opcode inside {[8'h00:8'h05], [8'h80:8'h85], [8'h09:8'h0a], [8'h89:8'h8c]};
+  endfunction
+
+  function automatic bit bt_ccc_has_event_mask(input logic [7:0] opcode);
+    return opcode inside {8'h00,8'h01,8'h80,8'h81};
+  endfunction
+
+  function automatic bit bt_ccc_has_read_limit(input logic [7:0] opcode);
+    return opcode inside {8'h0a,8'h8a,8'h8c};
+  endfunction
+
+  // A CCC's semantics resolve meaningful bytes within the final wire pair.
+  function automatic int bt_ccc_logical_length(input logic [7:0] opcode,input int wire_count);
+    if(bt_ccc_has_event_mask(opcode)) return wire_count==2?1:-1;
+    if(bt_ccc_has_read_limit(opcode))
+      return wire_count==4?3:(wire_count==2?2:-1);
+    return wire_count;
   endfunction
 
   typedef struct {

@@ -408,19 +408,31 @@ task automatic hdr_bt_read(input address_t address,input octet_t format,
                      max_bytes,cycle_budget,max_delay_bytes,exit_hold,payload,ignored,status);
 endtask
 
-// ENTASx, SETMWL and GETMWL use the same Indicator and Selector transport.
+// Event, activity and transfer-limit commands share the CCC transport.
 task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoints_t endpoints,
     input bt_messages_t following,input int unsigned cycle_budget,input time pattern_hold,
-    output bt_message_results_t results,output bt_status_t status);
+    output bt_message_results_t results,output bt_status_t status,
+    input bt_ccc_payloads_t ccc_payloads={});
   bt_message_t msg;
+  bit supplied_payload;
   bt_messages_t wire_messages;
   results.delete(); status=BT_BAD_ARGUMENT;
   if(!bt_supports_ccc(opcode) || !valid_hdr_bt_format(coding_format) || !endpoints.size()) return;
   if(!opcode[7] && (endpoints.size()!=1 || endpoints[0].address!=7'h7e)) return;
+  supplied_payload=bt_ccc_has_event_mask(opcode) || opcode inside {8'h0a,8'h8a};
+  if(supplied_payload) begin
+    if(ccc_payloads.size()!=endpoints.size()) return;
+    foreach(ccc_payloads[i]) begin
+      if(bt_ccc_has_event_mask(opcode)) begin
+        if(ccc_payloads[i].size()!=1 || !ccc_payloads[i][0] || (ccc_payloads[i][0]&8'hf4)) return;
+      end else if(!(ccc_payloads[i].size() inside {2,3})) return;
+      for(int j=0;j<ccc_payloads[i].size();j++) if($isunknown(ccc_payloads[i][j])) return;
+    end
+  end else if(ccc_payloads.size()) return;
   if(opcode[7]) foreach(endpoints[i]) begin
     if(!legal_da(endpoints[i].address) || !valid_hdr_bt_format(endpoints[i].format) ||
        endpoints[i].format[7:3]!=coding_format[7:3] ||
-       (opcode==8'h8b && group_members.exists(endpoints[i].address))) return;
+       (opcode inside {8'h8b,8'h8c} && group_members.exists(endpoints[i].address))) return;
   end
   foreach(following[i])
     if(following[i].header.ccc_continue || following[i].header.address==7'h7e) return;
@@ -430,6 +442,10 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   if(opcode==8'h09) begin
     if($isunknown(endpoints[0].max_write_length) || !endpoints[0].max_write_length) return;
     msg.write_bytes={endpoints[0].max_write_length[15:8],endpoints[0].max_write_length[7:0]};
+  end
+  if(!opcode[7] && supplied_payload) begin
+    msg.write_bytes=ccc_payloads[0];
+    if(msg.write_bytes.size()%2) msg.write_bytes.push_back(8'h00);
   end
   wire_messages.push_back(msg);
   if(opcode[7]) begin
@@ -441,8 +457,13 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
         if($isunknown(endpoints[i].max_write_length) || !endpoints[i].max_write_length) return;
         msg.write_bytes={endpoints[i].max_write_length[15:8],endpoints[i].max_write_length[7:0]};
       end
-      if(opcode==8'h8b) begin
-        msg.header.read_en=1; msg.header.disallow_delay=1; msg.max_read_bytes=2;
+      if(supplied_payload) begin
+        msg.write_bytes=ccc_payloads[i];
+        if(msg.write_bytes.size()%2) msg.write_bytes.push_back(8'h00);
+      end
+      if(opcode inside {8'h8b,8'h8c}) begin
+        msg.header.read_en=1; msg.header.disallow_delay=1;
+        msg.max_read_bytes=opcode == 8'h8c ? 4 : 2;
       end
       wire_messages.push_back(msg);
     end
@@ -455,4 +476,14 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   end
   foreach(following[i]) wire_messages.push_back(following[i]);
   hdr_bt_chain(wire_messages,cycle_budget,pattern_hold,results,status,1);
+  if(opcode==8'h8c)
+    for(int i=1;i<results.size() && i<=endpoints.size();i++) if(results[i].status==BT_OK) begin
+      int logical_length;
+      logical_length=bt_ccc_logical_length(opcode,results[i].read_bytes.size());
+      if(logical_length<0) begin
+        results[i].read_bytes.delete(); results[i].status=BT_FRAMING;
+        if(status inside {BT_OK,BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) status=BT_FRAMING;
+      end else if(logical_length!=results[i].read_bytes.size())
+        void'(results[i].read_bytes.pop_back());
+    end
 endtask

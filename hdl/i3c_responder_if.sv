@@ -409,6 +409,12 @@ endfunction
       default: ;
     endcase
   endfunction
+  function automatic void apply_target_event_mask(input logic [7:0] mask,input bit enabled);
+    if(mask[0]) ibi_enabled=enabled;
+    if(mask[1] && controller_capable()) role_request_enabled=enabled;
+    if(mask[3]) join_enabled=enabled;
+  endfunction
+
   function automatic bit directed_event_ccc(input byte unsigned code);
     return code inside {8'h80,8'h81};
   endfunction
@@ -918,9 +924,7 @@ endfunction
         if(q.data.size()!=mask_index+1) q.code=2;
         if(!q.code) begin
           event_mask=q.data[mask_index][7:0];
-          if(event_mask[0]) ibi_enabled=enable_events;
-          if(event_mask[1] && controller_capable()) role_request_enabled=enable_events;
-          if(event_mask[3]) join_enabled=enable_events;
+          apply_target_event_mask(event_mask,enable_events);
         end
       end
       if(h[0] && q.meta==8'h91 && q.count==1 && !q.code) begin

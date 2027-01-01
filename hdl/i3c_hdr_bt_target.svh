@@ -69,9 +69,9 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,
   end else if(header.ccc_continue) begin
     accepted=accepted && addressed && hdr_bt_ccc_enable && !$isunknown(direct_ccc) &&
              bt_supports_ccc(direct_ccc) && direct_ccc[7] && header.command==0 &&
-             !header.target_clock && header.read_en==(direct_ccc==8'h8b) &&
+             !header.target_clock && header.read_en==(direct_ccc inside {8'h8b,8'h8c}) &&
              !(header.read_en && group_address) &&
-             (!(direct_ccc inside {8'h89,8'h8b}) || length_limits_enable);
+             (!(direct_ccc inside {[8'h89:8'h8c]}) || length_limits_enable);
   end else begin
     accepted=accepted && addressed && $isunknown(direct_ccc);
     if(accepted && header.read_en)
@@ -97,8 +97,17 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,
     if(accepted && header.read_en) begin
       if(header.ccc_continue) begin
         response=new();
-        response.data.push_back(max_write_length[15:8]);
-        response.data.push_back(max_write_length[7:0]);
+        if(direct_ccc==8'h8c) begin
+          response.data.push_back(max_read_length[15:8]);
+          response.data.push_back(max_read_length[7:0]);
+          if(bcr[2]) begin
+            response.data.push_back(max_ibi_length);
+            response.data.push_back(0);
+          end
+        end else begin
+          response.data.push_back(max_write_length[15:8]);
+          response.data.push_back(max_write_length[7:0]);
+        end
       end else accepted=take_key(hdr_bt_read_key(header.address,header.command),response);
     end
     if(!accepted && header.target_clock) hdr_bt_scl_oe=0;
@@ -107,13 +116,15 @@ endtask
 
 task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
     ref bit data_started,output bt_bytes_t payload,output bt_status_t status,
-    input int expected_bytes=-1);
+    input int expected_bytes=-1,input logic [7:0] message_ccc='x);
   bt_samples_t samples,preview;
   bt_edges_t verify_edges;
   bt_byte_t control,value;
   bit end_data,terminated;
   int lanes,cursor;
   int unsigned delayed,valid_bytes;
+  int logical_length;
+  bit trim_write_pad;
   lanes=bt_data_lanes(format); status=BT_TRUNCATED;
   // On a header-only transfer, the Exit Pattern ends the enclosing worker.
   sample_hdr_bt_edge(samples);
@@ -141,8 +152,19 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   bt_pack_byte(8'h01,lanes,BT_TRANSITION_BYTE,0,verify_edges);
   foreach(verify_edges[i]) preview.push_back(verify_edges[i].value);
   status=bt_decode_payload(header,format,preview,payload,terminated,delayed);
+  logical_length=bt_ccc_logical_length(message_ccc,payload.size());
   if(payload.size()>hdr_bt_max_bytes ||
-     (expected_bytes>=0 && (terminated || payload.size()!=expected_bytes))) status=BT_FRAMING;
+     (expected_bytes>=0 && (terminated || payload.size()!=expected_bytes)) ||
+     (bt_ccc_has_event_mask(message_ccc) && (terminated || logical_length<0)) ||
+     (message_ccc inside {8'h0a,8'h8a} &&
+      (terminated || logical_length<0 || (message_ccc==8'h8a && logical_length==3 && !bcr[2]))))
+    status=BT_FRAMING;
+  if(status==BT_OK && length_limits_enable && $isunknown(message_ccc) &&
+     payload.size()>max_write_length) begin
+    trim_write_pad=max_write_length[0] && payload.size()==(int'(max_write_length)+1) &&
+                   payload[payload.size()-1]===8'h00;
+    if(!trim_write_pad) status=BT_FRAMING;
+  end
   sample_hdr_bt_edge(samples);
   if(status==BT_OK && samples[samples.size()-1][0]===1) begin
     #(hdr_bt_response_delay); sda_out=0; sda_oe=1;
@@ -152,7 +174,10 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   repeat(8/lanes-2) sample_hdr_bt_edge(samples);
   if(status==BT_OK)
     status=bt_decode_payload(header,format,samples,payload,terminated,delayed);
-  if(status==BT_OK && terminated) status=BT_TERMINATED;
+  if(status==BT_OK) begin
+    if(trim_write_pad) void'(payload.pop_back());
+    if(terminated) status=BT_TERMINATED;
+  end
 endtask
 
 // Send target bits ahead of controller-driven SCL. During termination
@@ -183,11 +208,15 @@ endtask
 
 task automatic hdr_bt_read_target(input bt_header_t header,input octet_t format,
     input packet response,output bt_bytes_t sent,output bt_status_t status);
-  int lanes;
+  int lanes,logical_size,wire_size;
   bit terminated;
   logic [31:0] crc;
   bt_byte_t control,observed;
   sent.delete(); status=BT_TRUNCATED;
+  logical_size=response.data.size();
+  if(length_limits_enable && !header.ccc_continue && logical_size>int'(max_read_length))
+    logical_size=int'(max_read_length);
+  wire_size=logical_size+(logical_size%2);
   lanes=bt_data_lanes(format); crc=bt_crc_seed(header.crc32);
   #(hdr_bt_response_delay);
   if(!header.disallow_delay) repeat(response.delay_cycles) begin
@@ -200,11 +229,11 @@ task automatic hdr_bt_read_target(input bt_header_t header,input octet_t format,
       break;
     end
   end
-  for(int offset=0;offset<response.data.size() && !terminated;offset+=32) begin
+  for(int offset=0;offset<wire_size && !terminated;offset+=32) begin
     int count;
-    count=response.data.size()-offset;
+    count=wire_size-offset;
     if(count>32) count=32;
-    control=bt_data_control(offset+count==response.data.size(),0,count);
+    control=bt_data_control(offset+count==wire_size,0,count);
     send_hdr_bt_target_byte(control,lanes,BT_DATA_CONTROL,0,observed);
     if($isunknown(observed) || !observed[0]) begin status=BT_FRAMING; return; end
     terminated=!observed[1];
@@ -212,10 +241,10 @@ task automatic hdr_bt_read_target(input bt_header_t header,input octet_t format,
     if(terminated) break;
     for(int i=0;i<32;i++) begin
       bt_byte_t value;
-      value=i<count?response.data[offset+i][7:0]:0;
+      value=i<count && offset+i<logical_size?response.data[offset+i][7:0]:0;
       send_hdr_bt_target_byte(value,lanes,BT_DATA_BYTE,0,observed);
       if(i<count) begin
-        sent.push_back(value);
+        if(offset+i<logical_size) sent.push_back(value);
         crc=bt_crc_byte(header.crc32,crc,value);
       end
     end
@@ -276,12 +305,12 @@ task automatic receive_hdr_bt_message();
           expected_bytes=-1;
           if(indicator && message_ccc[7]) expected_bytes=0;
           else if(message_ccc inside {[8'h02:8'h05],[8'h82:8'h85]}) expected_bytes=0;
-          else if(message_ccc inside {8'h09,8'h89}) expected_bytes=2;
+          else if(message_ccc inside {8'h09,8'h89} || bt_ccc_has_event_mask(message_ccc)) expected_bytes=2;
           if(accepted) begin
             if(header.read_en) begin
               data_started=1;
               hdr_bt_read_target(header,format,response,bytes_q,status);
-            end else hdr_bt_body_target(header,format,data_started,bytes_q,status,expected_bytes);
+            end else hdr_bt_body_target(header,format,data_started,bytes_q,status,expected_bytes,message_ccc);
             body_completed=1;
           end
           wait(1'b0);
@@ -302,18 +331,25 @@ task automatic receive_hdr_bt_message();
       notice.side.push_back(format);
       notice.side.push_back(int'(header.crc32));
       if(!body_completed)
-        status=(data_started || expected_bytes>0)?BT_TRUNCATED:BT_OK;
-      if(status==BT_OK || status==BT_TERMINATED)
-        foreach(bytes_q[i]) notice.data.push_back(bytes_q[i]);
+        status=(data_started || expected_bytes>0 || (message_ccc inside {8'h0a,8'h8a}))?BT_TRUNCATED:BT_OK;
+      if(status==BT_OK || status==BT_TERMINATED) begin
+        int logical_length;
+        logical_length=bt_ccc_logical_length(message_ccc,bytes_q.size());
+        foreach(bytes_q[i]) if(i<logical_length) notice.data.push_back(bytes_q[i]);
+      end
       notice.count=notice.data.size();
       notice.code=int'(status);
       if(status==BT_OK && message_ccc inside {[8'h02:8'h05],[8'h82:8'h85]})
         bus_activity_hint=2'(message_ccc[6:0]-7'h02);
-      if(status==BT_OK && length_limits_enable && message_ccc inside {8'h09,8'h89}) begin
-        logic [15:0] candidate;
-        candidate={bytes_q[0],bytes_q[1]};
-        if(candidate<mwl_min || candidate>mwl_max) notice.code=int'(BT_FRAMING);
-        else max_write_length=candidate;
+      if(status==BT_OK && bt_ccc_has_event_mask(message_ccc))
+        apply_target_event_mask(notice.data[0][7:0],!message_ccc[0]);
+      if(status==BT_OK && length_limits_enable && message_ccc inside {8'h09,8'h89,8'h0a,8'h8a}) begin
+        packet settings;
+        settings=new notice;
+        settings.meta=32'(message_ccc);
+        if(!message_ccc[7]) settings.data.push_front(settings.meta);
+        apply_length_limit(settings,!message_ccc[7]);
+        if(settings.code) notice.code=int'(BT_FRAMING);
       end
       notify_request(notice);
     end

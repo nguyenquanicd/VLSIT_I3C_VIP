@@ -149,3 +149,7 @@ See [HDR-BT reads with target-driven SCL](hdr_bt_target_clock.md). Runtime quali
 ## HDR-BT Common Command Codes
 
 See [HDR-BT Common Command Codes](hdr_bt_ccc.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT event and read-limit commands
+
+See [HDR-BT event and read-limit commands](hdr_bt_event_limits.md). Runtime qualification remains NOT_RUN.

@@ -1,6 +1,6 @@
 # HDR-BT Common Command Codes
 
-Enable hdr_bt_ccc_enable together with hdr_bt_enable. Call hdr_bt_ccc for broadcast or directed ENTAS0 through ENTAS3 and SETMWL, or for directed GETMWL. Set length_limits_enable on a target to apply and report its write limit. A broadcast supplies one endpoint with address 7Eh. Directed operations use a queue of assigned addresses and formats. ENTASx and SETMWL accept a group address for a directed write. GETMWL uses an assigned dynamic address.
+Enable hdr_bt_ccc_enable together with hdr_bt_enable. Call hdr_bt_ccc for broadcast or directed ENTAS0 through ENTAS3 and SETMWL, or for directed GETMWL. The HDR-BT event and read-limit service adds ENEC, DISEC, SETMRL and GETMRL. Set length_limits_enable on a target to apply and report its write limit. A broadcast supplies one endpoint with address 7Eh. Directed operations use a queue of assigned addresses and formats. ENTASx and SETMWL accept a group address for a directed write. GETMWL uses an assigned dynamic address.
 
 The Indicator uses the common packing for the selected coding. A Direct CCC then sends a Selector after each HDR Restart. The Selector carries the destination address and uses common header packing. Any Data and CRC blocks use the selected endpoint format. Broadcast data uses common packing. ENTASx, the Direct Indicator and the Direct termination marker have no data or CRC block. The target applies ENTAS to its existing bus activity hint and SETMWL to the configured length policy. GETMWL returns its current two-byte value.
 
@@ -32,3 +32,7 @@ The managed API uses controller-driven SCL and CRC-16 for its CCC segments. The 
 ~~~
 
 Runtime qualification remains NOT_RUN.
+
+## HDR-BT event and read-limit commands
+
+See [HDR-BT event and read-limit commands](hdr_bt_event_limits.md). Runtime qualification remains NOT_RUN.
