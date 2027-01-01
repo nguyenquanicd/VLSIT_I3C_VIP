@@ -34,6 +34,9 @@ interface i3c_responder_if  (
   logic [3:1] hdr_bt_sda_out,hdr_bt_sda_oe=0;
   bit hdr_bt_enable,hdr_bt_crc32_enable;
   time hdr_bt_response_delay=2ps;
+  bit hdr_bt_target_clock_enable;
+  logic hdr_bt_scl_out,hdr_bt_scl_oe=0;
+  time hdr_bt_half_period=10ns,hdr_bt_first_fall_delay=20ns;
   int unsigned hdr_bt_max_bytes=4096;
   bit capture_topology;
   topology advertised_topology=new();
@@ -427,7 +430,7 @@ endfunction
   endtask
 
   task automatic idle();
-    hdr_bt_sda_oe=0;
+    hdr_bt_sda_oe=0; hdr_bt_scl_oe=0;
     sda_out=0; sda_oe=0; direct_pending=0;
   endtask
 

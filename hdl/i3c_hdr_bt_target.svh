@@ -22,6 +22,12 @@ task automatic sample_hdr_bt_edge(ref bt_samples_t samples);
   samples.push_back({hdr_bt_sda_in,sda});
 endtask
 
+task automatic source_hdr_bt_edge(ref bt_samples_t samples,input time period);
+  #(period);
+  samples.push_back({hdr_bt_sda_in,sda});
+  hdr_bt_scl_out=!hdr_bt_scl_out;
+endtask
+
 task automatic sample_hdr_bt_byte(input int lanes,input bt_byte_kind_t kind,
                                   ref bt_samples_t samples,output bt_byte_t value);
   int cursor;
@@ -50,7 +56,9 @@ task automatic hdr_bt_header_target(output bt_header_t header,output octet_t for
   group_address=group_addresses[header.address];
   if(mlane_enabled) addressed=lookup_hdr_bt_format(header.address,format);
   else addressed=header.address==dynamic_addr || group_address;
-  accepted=status==BT_OK && !header.target_clock && !header.ccc_continue &&
+  accepted=status==BT_OK && !header.ccc_continue &&
+           (!header.target_clock || (hdr_bt_target_clock_enable && hdr_bt_half_period>2ps &&
+                                     hdr_bt_first_fall_delay>hdr_bt_half_period)) &&
            addressed && (!header.crc32 || hdr_bt_crc32_enable);
   if(accepted && header.read_en)
     accepted=!group_address && by_key.exists(hdr_bt_read_key(header.address,header.command));
@@ -58,15 +66,22 @@ task automatic hdr_bt_header_target(output bt_header_t header,output octet_t for
   if(accepted && samples[samples.size()-1][0]===1) begin
     #(hdr_bt_response_delay); sda_out=0; sda_oe=1;
   end else accepted=0;
-  sample_hdr_bt_edge(samples);  // ACK falling edge.
+  if(accepted && header.target_clock) begin
+    hdr_bt_scl_out=1; hdr_bt_scl_oe=1;
+    source_hdr_bt_edge(samples,hdr_bt_first_fall_delay);
+  end else sample_hdr_bt_edge(samples);  // ACK falling edge.
   #1ps; sda_oe=0;
-  repeat(8/lanes-2) sample_hdr_bt_edge(samples);
+  repeat(8/lanes-2) begin
+    if(hdr_bt_scl_oe) source_hdr_bt_edge(samples,hdr_bt_half_period);
+    else sample_hdr_bt_edge(samples);
+  end
   cursor=0;
   if(accepted) begin
     status=bt_decode_header(samples,cursor,format,group_address,header);
     accepted=status==BT_OK;
     if(accepted && header.read_en)
       accepted=take_key(hdr_bt_read_key(header.address,header.command),response);
+    if(!accepted && header.target_clock) hdr_bt_scl_oe=0;
   end
 endtask
 
@@ -131,11 +146,12 @@ task automatic send_hdr_bt_target_byte(input bt_byte_t value,input int lanes,
     {hdr_bt_sda_out,sda_out}=edges[i].value;
     hdr_bt_sda_oe=edges[i].drive[3:1];
     sda_oe=edges[i].drive[0] && !(termination_seen && kind==BT_DATA_CONTROL);
-    sample_hdr_bt_edge(samples);
+    if(hdr_bt_scl_oe) source_hdr_bt_edge(samples,hdr_bt_half_period);
+    else sample_hdr_bt_edge(samples);
     if(kind==BT_DATA_CONTROL && i==1 && samples[i][0]===0) termination_seen=1;
     #1ps;
     if(i+1==edges.size() || !edges[i+1].drive[0]) sda_oe=0;
-    if(verify_phase && i==0) hdr_bt_sda_oe=0;
+    if(verify_phase && i==0) begin hdr_bt_sda_oe=0; hdr_bt_scl_oe=0; end
     #1ps;
   end
   hdr_bt_sda_oe=0;
@@ -242,7 +258,7 @@ task automatic receive_hdr_bt_message();
       join_any
       disable fork;
     end join
-    sda_oe=0; hdr_bt_sda_oe=0;
+    sda_oe=0; hdr_bt_sda_oe=0; hdr_bt_scl_oe=0;
     if(accepted) begin
       notice=new();
       notice.address=header.address; notice.write=!header.read_en;

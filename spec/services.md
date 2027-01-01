@@ -141,3 +141,7 @@ See [Read I3C HDR-BT payloads with controller clocks and CRC verification](hdr_b
 ## HDR-BT restart chains
 
 See [Chain I3C HDR-BT reads and writes through HDR Restart](hdr_bt_chain.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT target-driven SCL
+
+See [HDR-BT reads with target-driven SCL](hdr_bt_target_clock.md). Runtime qualification remains NOT_RUN.

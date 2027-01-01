@@ -21,7 +21,10 @@ interface i3c_if(input logic clk, rst_n);
   bit pass_back_armed,borrowed_role_work_active;
   bit borrowed_role_done;
   topology updated_return_topology;
-  wire observed_scl=shared_handoff?scl_bus_in:scl;
+  bit hdr_bt_resolved_clock,hdr_bt_clock_released;
+  time hdr_bt_clock_timeout=200ns;
+  wire observed_scl=(shared_handoff || hdr_bt_resolved_clock)?scl_bus_in:scl;
+  wire scl_pin_oe=(!shared_handoff || scl_drive_enabled) && !hdr_bt_clock_released;
   wire shared_sda_oe=sda_oe && (scl_drive_enabled || handoff_probe);
 
   task automatic reset_handoff_role();
@@ -48,7 +51,7 @@ interface i3c_if(input logic clk, rst_n);
     sda_out=v; sda_oe=pp || !v; tick(); scl=1; tick(); scl=0;
   endtask
   task automatic idle();
-    scl='0; sda_out='0; sda_oe='0; hdr_bt_sda_oe='0; scl=1;
+    scl='0; sda_out='0; sda_oe='0; hdr_bt_sda_oe='0; scl=1; hdr_bt_clock_released=0;
   endtask
   task automatic transfer(
     input bit [6:0] addr,

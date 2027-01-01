@@ -16,7 +16,56 @@ task automatic drive_hdr_bt_edges(const ref bt_edges_t edges,output bt_samples_t
   hdr_bt_sda_oe=0;
 endtask
 
+task automatic wait_hdr_bt_edge(input bit rising,output bit edge_seen);
+  edge_seen=0;
+  fork begin
+    fork
+      begin
+        if(rising) @(posedge observed_scl);
+        else @(negedge observed_scl);
+        edge_seen=observed_scl===rising;
+      end
+      #(hdr_bt_clock_timeout);
+    join_any
+    disable fork;
+  end join
+endtask
+
+task automatic clocked_hdr_bt_header(const ref bt_edges_t edges,input int lanes,
+                                     output bt_samples_t samples,output bt_status_t status);
+  int ack_slot;
+  bit edge_seen;
+  samples.delete(); status=BT_OK;
+  ack_slot=edges.size()-8/lanes+1;
+  foreach(edges[i]) begin
+    {hdr_bt_sda_out,sda_out}=edges[i].value;
+    {hdr_bt_sda_oe,sda_oe}=edges[i].drive;
+    if(i==ack_slot) begin
+      tick();
+      if(sda_in===0) hdr_bt_clock_released=1;
+    end
+    if(hdr_bt_clock_released) begin
+      wait_hdr_bt_edge(i%2==0,edge_seen);
+      if(!edge_seen) begin status=BT_CLOCK_TIMEOUT; break; end
+      samples.push_back({hdr_bt_sda_in,sda_in});
+    end else begin
+      if(i!=ack_slot) tick();
+      samples.push_back({hdr_bt_sda_in,sda_in});
+      scl=!scl;
+    end
+    #1ps;
+    if(i+1==edges.size() || !edges[i+1].drive[0]) sda_oe=0;
+    #1ps;
+  end
+  hdr_bt_sda_oe=0; sda_oe=0;
+endtask
+
 task automatic prepare_hdr_bt_boundary(input time hold_time);
+  if(hdr_bt_clock_released) begin
+    scl=observed_scl===0?0:1;
+    hdr_bt_clock_released=0;
+    #(hold_time);
+  end
   scl=0; hdr_bt_sda_oe=0;
   #(hold_time);
   sda_out=1; sda_oe=1;
@@ -130,22 +179,30 @@ endtask
 // Clock a target-driven byte, with controller ownership only at protocol slots.
 task automatic clock_hdr_bt_receive(input int lanes,input bt_byte_kind_t kind,
     input bit take_sda0,confirm_crc,verify_phase,
-    ref bt_samples_t samples,output bt_byte_t value);
+    ref bt_samples_t samples,output bt_byte_t value,output bit complete_byte);
   int cursor;
-  cursor=samples.size();
+  cursor=samples.size(); complete_byte=0;
   for(int i=0;i<8/lanes;i++) begin
     sda_out=0; hdr_bt_sda_out=0;
     sda_oe=i>0 && (take_sda0 || (verify_phase && (i>1 || confirm_crc)));
     hdr_bt_sda_oe='0;
     if(verify_phase && i>0)
       for(int lane=1;lane<lanes;lane++) hdr_bt_sda_oe[lane]=1;
-    tick();
-    samples.push_back({hdr_bt_sda_in,sda_in});
-    scl=!scl;
+    if(hdr_bt_clock_released) begin
+      bit edge_seen;
+      wait_hdr_bt_edge(i%2==0,edge_seen);
+      if(!edge_seen) begin sda_oe=0; hdr_bt_sda_oe=0; return; end
+      samples.push_back({hdr_bt_sda_in,sda_in});
+      if(verify_phase && i==0) begin scl=1; hdr_bt_clock_released=0; end
+    end else begin
+      tick();
+      samples.push_back({hdr_bt_sda_in,sda_in});
+      scl=!scl;
+    end
     #2ps;
   end
   sda_oe=0; hdr_bt_sda_oe=0;
-  void'(bt_take_byte(samples,cursor,lanes,kind,value));
+  complete_byte=bt_take_byte(samples,cursor,lanes,kind,value);
 endtask
 
 task automatic receive_hdr_bt_read(input bt_header_t header,input octet_t format,
@@ -156,13 +213,14 @@ task automatic receive_hdr_bt_read(input bt_header_t header,input octet_t format
   bt_bytes_t received;
   int lanes;
   int unsigned transferred,delayed,consecutive_delays;
-  bit last_block,terminated,verified;
+  bit last_block,terminated,verified,received_byte;
   payload.delete(); status=BT_OK;
   lanes=bt_data_lanes(format);
   while(!last_block && !terminated) begin
     clock_hdr_bt_receive(lanes,BT_DATA_CONTROL,transferred>=max_bytes ||
                          (consecutive_delays!=0 && consecutive_delays>=max_delay_bytes),
-                         0,0,samples,control);
+                         0,0,samples,control,received_byte);
+    if(!received_byte) begin status=BT_CLOCK_TIMEOUT; return; end
     if($isunknown(control) || !control[0]) begin status=BT_FRAMING; return; end
     terminated=!control[1];
     if(terminated) break;
@@ -174,15 +232,22 @@ task automatic receive_hdr_bt_read(input bt_header_t header,input octet_t format
     end
     consecutive_delays=0;
     transferred+=last_block?2*(int'(control[7:4])+1):32;
-    repeat(32) clock_hdr_bt_receive(lanes,BT_DATA_BYTE,0,0,0,samples,value);
+    repeat(32) begin
+      clock_hdr_bt_receive(lanes,BT_DATA_BYTE,0,0,0,samples,value,received_byte);
+      if(!received_byte) begin status=BT_CLOCK_TIMEOUT; return; end
+    end
   end
-  repeat(5) clock_hdr_bt_receive(lanes,BT_DATA_BYTE,0,0,0,samples,value);
+  repeat(5) begin
+    clock_hdr_bt_receive(lanes,BT_DATA_BYTE,0,0,0,samples,value,received_byte);
+    if(!received_byte) begin status=BT_CLOCK_TIMEOUT; return; end
+  end
   preview=samples;
   bt_pack_byte(8'h01,lanes,BT_TRANSITION_BYTE,0,verify_edges);
   foreach(verify_edges[i]) preview.push_back(verify_edges[i].value);
   status=bt_decode_payload(header,format,preview,received,terminated,delayed);
   verified=status==BT_OK;
-  clock_hdr_bt_receive(lanes,BT_TRANSITION_BYTE,0,verified,1,samples,value);
+  clock_hdr_bt_receive(lanes,BT_TRANSITION_BYTE,0,verified,1,samples,value,received_byte);
+  if(!received_byte) begin status=BT_CLOCK_TIMEOUT; return; end
   if(!verified) return;
   status=bt_decode_payload(header,format,samples,received,terminated,delayed);
   if(status!=BT_OK) return;
@@ -201,7 +266,10 @@ task automatic execute_hdr_bt_message(input bt_message_t request,
   result.status=bt_encode_header(request.header,request.format,
                                 group_members.exists(request.header.address),edges);
   if(result.status!=BT_OK) return;
-  drive_hdr_bt_edges(edges,samples);
+  if(request.header.target_clock) begin
+    clocked_hdr_bt_header(edges,bt_header_lanes(request.format),samples,result.status);
+    if(result.status!=BT_OK) return;
+  end else drive_hdr_bt_edges(edges,samples);
   cursor=0;
   result.status=bt_decode_header(samples,cursor,request.format,
                                  group_members.exists(request.header.address),observed);
@@ -224,7 +292,8 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
     bt_message_t request;
     request=messages[i];
     if(!valid_hdr_bt_format(request.format) || request.format[7:3]!=messages[0].format[7:3] ||
-       request.header.target_clock || request.header.ccc_continue ||
+       request.header.ccc_continue ||
+       (request.header.target_clock && (!hdr_bt_resolved_clock || !hdr_bt_clock_timeout)) ||
        !legal_da(request.header.address) ||
        !bt_valid_header(request.header,group_members.exists(request.header.address))) return;
     if(request.header.read_en) begin
