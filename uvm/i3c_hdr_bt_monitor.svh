@@ -7,6 +7,15 @@ function void track_hdr_bt_groups(transfer_t item);
   tag_group(item,address);
   if(item.hdr_bt_status!=BT_OK || item.read_en || item.rejected || item.malformed) return;
   case(item.observed_ccc)
+    i3c_topology_pkg::DEFTGTS, i3c_topology_pkg::DEFGRPA: begin
+      i3c_topology_pkg::payload_t bytes_q;
+      bit accepted;
+      if(address!=7'h7e) return;
+      foreach(item.words[i]) bytes_q.push_back(item.words[i][7:0]);
+      accepted=item.observed_ccc==i3c_topology_pkg::DEFTGTS ?
+        advertised_topology.accept_targets(bytes_q) : advertised_topology.accept_group(bytes_q);
+      if(!accepted) begin item.malformed=1; item.reason="Invalid topology announcement"; end
+    end
     8'h9b: begin
       if(item.group_addressed || item.words.size()!=1 || $isunknown(item.words[0][7:0]) ||
          item.words[0][0]) return;
@@ -59,8 +68,10 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
   if(matches_found==1) begin
     if(!$isunknown(opcode)) begin
       int logical_length;
-      logical_length=bt_ccc_logical_length(opcode,bytes_q.size(),selector);
+      logical_length=bt_ccc_is_topology(opcode) ? bt_topology_length(opcode,bytes_q,1) :
+                     bt_ccc_logical_length(opcode,bytes_q.size(),selector);
       if(logical_length<0 ||
+         (bt_ccc_is_topology(opcode) && terminated) ||
          (opcode===i3c_topology_pkg::MLANE_DIRECT && logical_length<bytes_q.size() &&
           bytes_q[bytes_q.size()-1]!==0)) return BT_FRAMING;
       if(logical_length<bytes_q.size()) void'(bytes_q.pop_back());
@@ -118,7 +129,7 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
       if((hdr_header.read_en && !body.size()) ||
          (hdr_header.address==7'h7e && !$isunknown(opcode) && opcode[7] && body.size()) ||
          ((opcode inside {8'h2c,8'h9c}) && body.size()) ||
-         (opcode===8'h9b && !body.size())) status=BT_FRAMING;
+         ((opcode===8'h9b || bt_ccc_is_topology(opcode)) && !body.size())) status=BT_FRAMING;
       else begin
         bit terminated;
         status=decode_hdr_bt_body(body,hdr_header,opcode,defining_byte,payload,

@@ -707,38 +707,10 @@ endtask
 // Validate the entire announcement before driving any frame on the bus.
 task automatic announce_topology(input device_list_t devices,input group_list_t groups,
     output int unsigned completed,status,input bit group_updates_only=0);
-  typedef struct { octet_t opcode; payload_t data; } frame_t;
-  frame_t frames[$];
-  frame_t frame;
-  topology candidate;
-  bit [127:0] sent_groups;
+  topology_frames_t frames;
   bit ack,done;
   completed=0; status=1;
-  if(devices.size()>255 || (group_updates_only && !groups.size())) return;
-  candidate=new();
-  frame.data.push_back(octet_t'(devices.size()));
-  foreach(devices[i]) begin
-    frame.data.push_back({devices[i].dynamic_addr,1'b0});
-    frame.data.push_back(devices[i].dcr);
-    frame.data.push_back(devices[i].bcr);
-    frame.data.push_back({devices[i].static_addr,1'b0});
-  end
-  if(!candidate.accept_targets(frame.data)) return;
-  frame.opcode=DEFTGTS;
-  if(!group_updates_only) frames.push_back(frame);
-  foreach(groups[i]) begin
-    frame.opcode=DEFGRPA;
-    if(sent_groups[groups[i].addr]) return;
-    sent_groups[groups[i].addr]=1;
-    frame.data.delete();
-    frame.data.push_back({groups[i].addr,1'b0});
-    frame.data.push_back(groups[i].descriptor);
-    frame.data.push_back(octet_t'($countones(groups[i].members)));
-    for(int j=0;j<128;j++) if(groups[i].members[j]) frame.data.push_back({j[6:0],1'b0});
-    if(!candidate.accept_group(frame.data)) return;
-    frames.push_back(frame);
-  end
-  if(!group_updates_only && !candidate.complete()) return;
+  if(!build_topology_frames(devices,groups,group_updates_only,frames)) return;
   if(rst_n!==1) begin status=6; return; end
   if(scl!==1 || sda_in!==1) begin status=3; return; end
   fork begin

@@ -53,3 +53,7 @@ See [Model I3C controller role requests and GETACCCR offers](controller_role.md)
 ## Shared controller handoff
 
 See [Hand off resolved I3C controller pins and recover through CE3](shared_handoff.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT topology announcements
+
+See [HDR-BT topology announcements](hdr_bt_topology.md). Runtime qualification remains NOT_RUN.

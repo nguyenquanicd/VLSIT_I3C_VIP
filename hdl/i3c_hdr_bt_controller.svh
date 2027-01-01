@@ -489,12 +489,15 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     if(selected_targets[endpoints[i].address]) return;
     selected_targets[endpoints[i].address]=1;
   end
-  supplied_payload=bt_ccc_has_event_mask(opcode) || opcode inside {8'h0a,8'h8a,8'h9b};
+  supplied_payload=bt_ccc_has_event_mask(opcode) || bt_ccc_is_topology(opcode) ||
+                   opcode inside {8'h0a,8'h8a,8'h9b};
   if(supplied_payload) begin
     if(ccc_payloads.size()!=endpoints.size()) return;
     foreach(ccc_payloads[i]) begin
       if(bt_ccc_has_event_mask(opcode)) begin
         if(ccc_payloads[i].size()!=1 || !ccc_payloads[i][0] || (ccc_payloads[i][0]&8'hf4)) return;
+      end else if(bt_ccc_is_topology(opcode)) begin
+        if(bt_topology_length(opcode,ccc_payloads[i],0)<0) return;
       end else if(opcode==8'h9b) begin
         address_t group_address;
         if(ccc_payloads[i].size()!=1 || $isunknown(ccc_payloads[i][0]) || ccc_payloads[i][0][0]) return;
@@ -565,4 +568,26 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
       end else if(logical_length!=results[i].read_bytes.size())
         void'(results[i].read_bytes.pop_back());
     end
+endtask
+
+// Broadcast the roster and group definitions in one HDR session.
+task automatic announce_hdr_bt_topology(input device_list_t devices,input group_list_t groups,
+    input octet_t coding_format,input int unsigned cycle_budget,input time pattern_hold,
+    output bt_message_results_t results,output bt_status_t status,input bit group_updates_only=0);
+  topology_frames_t frames;
+  bt_messages_t messages;
+  results.delete(); status=BT_BAD_ARGUMENT;
+  if(!valid_hdr_bt_format(coding_format) ||
+     !build_topology_frames(devices,groups,group_updates_only,frames)) return;
+  foreach(frames[i]) begin
+    bt_message_t msg;
+    msg.header='0;
+    msg.header.address=7'h7e;
+    msg.header.command={24'b0,frames[i].opcode};
+    msg.format=common_hdr_bt_format(coding_format);
+    foreach(frames[i].data[j]) msg.write_bytes.push_back(frames[i].data[j]);
+    if(msg.write_bytes.size()%2) msg.write_bytes.push_back(0);
+    messages.push_back(msg);
+  end
+  hdr_bt_chain(messages,cycle_budget,pattern_hold,results,status,1);
 endtask

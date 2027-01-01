@@ -38,8 +38,31 @@ package i3c_hdr_bt_pkg;
   typedef bt_ccc_endpoint_t bt_ccc_endpoints_t[$];
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
-    return opcode inside {[8'h00:8'h05], [8'h80:8'h85], [8'h09:8'h0a], [8'h89:8'h8c],
+    return opcode inside {[8'h00:8'h05], [8'h80:8'h85], DEFTGTS, DEFGRPA, [8'h09:8'h0a], [8'h89:8'h8c],
                           8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT};
+  endfunction
+
+  function automatic bit bt_ccc_is_topology(input logic [7:0] opcode);
+    return opcode===DEFTGTS || opcode===DEFGRPA;
+  endfunction
+
+  // The topology count defines the useful bytes, even when the last pair is padded.
+  function automatic int bt_topology_length(input logic [7:0] opcode,
+      const ref bt_bytes_t bytes_q,input bit on_wire);
+    int count,logical_length;
+    if(opcode===DEFTGTS) begin
+      if(!bytes_q.size() || $isunknown(bytes_q[0]) || bytes_q[0]<2) return -1;
+      count=int'(bytes_q[0]);
+      logical_length=1+4*count;
+    end else begin
+      if(bytes_q.size()<3 || $isunknown(bytes_q[2])) return -1;
+      count=int'(bytes_q[2]);
+      logical_length=3+count;
+    end
+    if(bytes_q.size()!=logical_length+(on_wire && (logical_length%2)!=0)) return -1;
+    if(on_wire && logical_length%2 && bytes_q[logical_length]!==0) return -1;
+    foreach(bytes_q[i]) if($isunknown(bytes_q[i])) return -1;
+    return logical_length;
   endfunction
 
   function automatic bit bt_ccc_has_event_mask(input logic [7:0] opcode);

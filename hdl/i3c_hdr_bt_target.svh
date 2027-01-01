@@ -169,6 +169,7 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   if(payload.size()>hdr_bt_max_bytes ||
      (expected_bytes>=0 && (terminated || payload.size()!=expected_bytes)) ||
      (bt_ccc_has_event_mask(message_ccc) && (terminated || logical_length<0)) ||
+     (bt_ccc_is_topology(message_ccc) && (terminated || bt_topology_length(message_ccc,payload,1)<0)) ||
      (message_ccc inside {8'h0a,8'h8a} &&
       (terminated || logical_length<0 || (message_ccc==8'h8a && logical_length==3 && !bcr[2]))))
     status=BT_FRAMING;
@@ -349,10 +350,12 @@ task automatic receive_hdr_bt_message();
       notice.side.push_back(int'(header.crc32));
       if(!$isunknown(message_ccc)) notice.side.push_back(message_selector);
       if(!body_completed)
-        status=(data_started || expected_bytes>0 || (message_ccc inside {8'h0a,8'h8a}))?BT_TRUNCATED:BT_OK;
+        status=(data_started || expected_bytes>0 || bt_ccc_is_topology(message_ccc) ||
+                (message_ccc inside {8'h0a,8'h8a}))?BT_TRUNCATED:BT_OK;
       if(status==BT_OK || status==BT_TERMINATED) begin
         int logical_length;
-        logical_length=bt_ccc_logical_length(message_ccc,bytes_q.size(),message_selector);
+        logical_length=bt_ccc_is_topology(message_ccc) ? bt_topology_length(message_ccc,bytes_q,1) :
+                       bt_ccc_logical_length(message_ccc,bytes_q.size(),message_selector);
         foreach(bytes_q[i]) if(i<logical_length) notice.data.push_back(bytes_q[i]);
       end
       notice.count=notice.data.size();
@@ -384,6 +387,14 @@ task automatic receive_hdr_bt_message();
         if(!message_ccc[7]) settings.data.push_front(settings.meta);
         apply_length_limit(settings,!message_ccc[7]);
         if(settings.code) notice.code=int'(BT_FRAMING);
+      end
+      if(status==BT_OK && bt_ccc_is_topology(message_ccc) &&
+         (capture_topology || controller_pass_back_enabled() || (controller_capable() && role_precr_enable))) begin
+        packet topology_notice;
+        topology_notice=new notice;
+        topology_notice.data.push_front(message_ccc);
+        receive_topology(topology_notice);
+        if(topology_notice.code) notice.code=int'(BT_FRAMING);
       end
       notify_request(notice);
     end

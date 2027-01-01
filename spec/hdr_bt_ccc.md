@@ -48,3 +48,7 @@ See [HDR-BT target information queries](hdr_bt_queries.md). Runtime qualificatio
 ## HDR-BT MLANE queries
 
 See [HDR-BT MLANE queries](hdr_bt_mlane_get.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT topology announcements
+
+See [HDR-BT topology announcements](hdr_bt_topology.md). Runtime qualification remains NOT_RUN.

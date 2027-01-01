@@ -188,4 +188,41 @@ package i3c_topology_pkg;
       return devices.size()!=0 && groups.num()==$countones(group_addresses);
     endfunction
   endclass
+
+  typedef struct { octet_t opcode; payload_t data; } topology_frame_t;
+  typedef topology_frame_t topology_frames_t[$];
+
+  function automatic bit build_topology_frames(input device_list_t devices,input group_list_t groups,
+      input bit group_updates_only,output topology_frames_t frames);
+    topology_frame_t frame;
+    topology candidate;
+    bit [127:0] sent_groups;
+    frames.delete();
+    if(devices.size()>255 || (group_updates_only && !groups.size())) return 0;
+    candidate=new();
+    frame.data.push_back(octet_t'(devices.size()));
+    foreach(devices[i]) begin
+      frame.data.push_back({devices[i].dynamic_addr,1'b0});
+      frame.data.push_back(devices[i].dcr);
+      frame.data.push_back(devices[i].bcr);
+      frame.data.push_back({devices[i].static_addr,1'b0});
+    end
+    if(!candidate.accept_targets(frame.data)) return 0;
+    frame.opcode=DEFTGTS;
+    if(!group_updates_only) frames.push_back(frame);
+    foreach(groups[i]) begin
+      frame.opcode=DEFGRPA;
+      if(sent_groups[groups[i].addr]) return 0;
+      sent_groups[groups[i].addr]=1;
+      frame.data.delete();
+      frame.data.push_back({groups[i].addr,1'b0});
+      frame.data.push_back(groups[i].descriptor);
+      frame.data.push_back(octet_t'($countones(groups[i].members)));
+      for(int j=0;j<128;j++) if(groups[i].members[j]) frame.data.push_back({j[6:0],1'b0});
+      if(!candidate.accept_group(frame.data)) return 0;
+      frames.push_back(frame);
+    end
+    if(!group_updates_only && !candidate.complete()) return 0;
+    return 1;
+  endfunction
 endpackage
