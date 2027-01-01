@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 task automatic read_mlane_bytes(input address_t address,input octet_t selector,
-    input int unsigned minimum,maximum,output logic [7:0] bytes_q[$],output int unsigned status);
+    input int unsigned minimum,maximum,output logic [7:0] bytes_q[$],output int unsigned status,
+    input mlane_sdr_capture lane_capture=null);
   status=1; bytes_q.delete();
   if(!legal_da(address) || group_members.exists(address) ||
      (shared_handoff && !controller_role_active)) return;
   if(rst_n!==1) begin status=6; return; end
-  ccc_read_bytes(MLANE_DIRECT,address,minimum,maximum,bytes_q,status,1,selector,1);
+  ccc_read_bytes(MLANE_DIRECT,address,minimum,maximum,bytes_q,status,1,selector,1,lane_capture);
 endtask
 
 task automatic read_hdr_bt_formats(input address_t address,output ml_formats_t formats,
@@ -25,14 +26,29 @@ task automatic read_hdr_bt_formats(input address_t address,output ml_formats_t f
 endtask
 
 task automatic read_hdr_bt_format(input address_t address,output octet_t format,
-                                 output int unsigned status);
+                                 output int unsigned status,input mlane_sdr_capture lane_capture=null);
   logic [7:0] bytes_q[$];
   format=0;
-  read_mlane_bytes(address,ML_HDR_BT,1,1,bytes_q,status);
+  read_mlane_bytes(address,ML_HDR_BT,1,1,bytes_q,status,lane_capture);
   if(!status) begin
     if(!valid_hdr_bt_format(bytes_q[0])) status=5;
     else format=bytes_q[0];
   end
+endtask
+
+task automatic probe_hdr_bt_lanes(input address_t address,input octet_t requested_format,
+    output octet_t observed_format,output bit [3:1] matched_lanes,output int unsigned status);
+  mlane_sdr_capture samples;
+  bit [3:1] required_lanes;
+  observed_format=0; matched_lanes='0; status=1;
+  if(!valid_hdr_bt_format(requested_format)) return;
+  samples=new();
+  read_hdr_bt_format(address,observed_format,status,samples);
+  if(status) return;
+  for(int lane=1;lane<=3;lane++)
+    matched_lanes[lane]=samples.lane_data[lane]===observed_format && samples.lane_t[lane]===0;
+  required_lanes=hdr_bt_extra_lanes(requested_format);
+  if((matched_lanes & required_lanes)!=required_lanes) status=17;
 endtask
 
 task automatic read_group_ml_capability(input address_t address,
@@ -108,7 +124,7 @@ task automatic reset_hdr_bt_lanes(input bit broadcast,input address_t address,
 endtask
 
 task automatic configure_hdr_bt_lanes(input bit broadcast,input address_t addresses[$],
-    input octet_t format,output int unsigned confirmed,status);
+    input octet_t format,output int unsigned confirmed,status,input bit check_connectivity=0);
   bit [127:0] seen;
   ml_formats_t formats;
   octet_t observed;
@@ -122,12 +138,16 @@ task automatic configure_hdr_bt_lanes(input bit broadcast,input address_t addres
     read_hdr_bt_formats(addresses[i],formats,status);
     if(status) return;
     if(!formats[format]) begin status=15; return; end
-    if(!broadcast) begin
+    if(check_connectivity && hdr_bt_extra_lanes(format)) begin
+      bit [3:1] matched;
+      probe_hdr_bt_lanes(addresses[i],format,observed,matched,status);
+      if(status) return;
+    end else if(!broadcast) begin
       read_hdr_bt_format(addresses[i],observed,status);
       if(status) return;
-      // A change of bus coding requires the complete participant list.
-      if(observed[7:3]!=format[7:3]) begin status=15; return; end
     end
+    // A change of bus coding requires the complete participant list.
+    if(!broadcast && observed[7:3]!=format[7:3]) begin status=15; return; end
   end
   write_mlane_bytes(broadcast,addresses[0],ML_HDR_BT,{format},status);
   if(status) return;
@@ -140,7 +160,8 @@ task automatic configure_hdr_bt_lanes(input bit broadcast,input address_t addres
 endtask
 
 task automatic configure_group_hdr_bt_lanes(input address_t group_addr,input octet_t format,
-                                          output int unsigned confirmed,status);
+                                          output int unsigned confirmed,status,
+                                          input bit check_connectivity=0);
   bit [127:0] members;
   confirmed=0; status=1;
   if(!valid_hdr_bt_format(format) || !group_members.exists(group_addr)) return;
@@ -156,7 +177,10 @@ task automatic configure_group_hdr_bt_lanes(input address_t group_addr,input oct
     if(!separate || !assigned_count) begin status=15; return; end
     read_hdr_bt_formats(i[6:0],capabilities,status);
     if(status) return;
-    read_hdr_bt_format(i[6:0],unicast_format,status);
+    if(check_connectivity && hdr_bt_extra_lanes(format)) begin
+      bit [3:1] matched;
+      probe_hdr_bt_lanes(i[6:0],format,unicast_format,matched,status);
+    end else read_hdr_bt_format(i[6:0],unicast_format,status);
     if(status) return;
     if(!capabilities[format] || unicast_format[7:3]!=format[7:3]) begin status=15; return; end
   end

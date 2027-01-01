@@ -217,11 +217,16 @@ endtask
 // Read a directed CCC with a bounded number of target-terminated bytes.
 task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
     input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status,
-    input bit include_defining=0,input byte unsigned defining=0,input bit retry_target=0);
+    input bit include_defining=0,input byte unsigned defining=0,input bit retry_target=0,
+    input mlane_sdr_capture lane_capture=null);
   logic ack_level,tbit;
   bit broadcast_nack;
   logic [7:0] received;
   status=1; payload.delete();
+  if(lane_capture!=null) begin
+    lane_capture.lane_data='x;
+    lane_capture.lane_t='x;
+  end
   if(!legal_da(dest) || !minimum || maximum<minimum) return;
   if(sda_in!==1 || scl!==1) begin status=3; return; end
   header_level(8'hfc,ack_level);
@@ -242,9 +247,13 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
   status=4;
   for(int i=0;i<maximum;i++) begin
     for(int k=7;k>=0;k--) begin
-      tick(); scl=1; tick(); received[k]=sda_in; scl=0;
+      tick(); scl=1; tick(); received[k]=sda_in;
+      if(lane_capture!=null && i==0)
+        for(int lane=1;lane<=3;lane++) lane_capture.lane_data[lane][k]=hdr_bt_sda_in[lane];
+      scl=0;
     end
     tick(); scl=1; tick(); tbit=sda_in;
+    if(lane_capture!=null && i==0) lane_capture.lane_t=hdr_bt_sda_in;
     if(i+1==maximum || tbit!==1 || $isunknown(received)) begin
       sda_out=0; sda_oe=1; tick();
     end

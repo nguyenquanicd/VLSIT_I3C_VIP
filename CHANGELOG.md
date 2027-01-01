@@ -229,3 +229,7 @@ See [Mode 0 IBI timestamps](spec/mode0_ibi.md). Runtime qualification remains NO
 ## I3C Multi-Lane handoff preparation
 
 See [I3C Multi-Lane preparation for Controller handoff](spec/handoff_lanes.md). Runtime qualification remains NOT_RUN.
+
+## I3C SDR MLANE extra-lane connectivity
+
+See [SDR MLANE GET connectivity](spec/mlane_sdr_connectivity.md). Runtime qualification remains NOT_RUN.

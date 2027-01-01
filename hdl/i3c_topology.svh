@@ -69,6 +69,19 @@ package i3c_topology_pkg;
     return !$isunknown(format) && format inside {8'h00,8'h01,8'h03,8'h19,8'h1b,8'h3b};
   endfunction
 
+  function automatic bit [3:1] hdr_bt_extra_lanes(input logic [7:0] format);
+    case(format[2:0])
+      1: return 3'b001;
+      3: return 3'b111;
+      default: return '0;
+    endcase
+  endfunction
+
+  class mlane_sdr_capture;
+    logic [3:1][7:0] lane_data;
+    logic [3:1] lane_t;
+  endclass
+
   function automatic octet_t common_hdr_bt_format(input octet_t format);
     case(format[7:3])
       5'd3: return 8'h19;

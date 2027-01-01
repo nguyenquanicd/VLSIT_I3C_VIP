@@ -307,6 +307,12 @@ endfunction
     endcase
   endfunction
 
+  function automatic bit [3:1] mlane_probe_lanes();
+    if(hdr_bt_formats[8'h03] || hdr_bt_formats[8'h1b] || hdr_bt_formats[8'h3b]) return 3'b111;
+    if(hdr_bt_formats[8'h01] || hdr_bt_formats[8'h19]) return 3'b001;
+    return '0;
+  endfunction
+
   function automatic packet read_mlane(input logic [7:0] selector);
     packet reply;
     reply=new();
@@ -814,6 +820,7 @@ endfunction
         begin
           if(h[0]) begin
             int unsigned tx_count;
+            bit [3:1] probe_lanes;
             if(private_regs) begin
               r=new();
               for(int i=0;i<read_bytes;i++)
@@ -821,6 +828,7 @@ endfunction
             end else if(q.meta==MLANE_DIRECT) begin
               q.side.push_back(mlane_selector);
               r=read_mlane(mlane_selector);
+              if(mlane_selector===ML_HDR_BT) probe_lanes=mlane_probe_lanes();
             end else if(handoff_selector_seen && handoff_selector===ROLE_SELECTOR &&
                        role_ccc(q.meta[7:0])) begin
               r=read_target_information(q.meta[7:0],handoff_selector);
@@ -858,10 +866,19 @@ endfunction
               tx_count=max_read_length;
             for(int i=0;i<tx_count;i++) begin
               sda_oe=1;
-              for(int j=7;j>=0;j--) begin sda_out=r.data[i][j]; @(posedge scl); @(negedge scl); end
+              for(int j=7;j>=0;j--) begin
+                sda_out=r.data[i][j];
+                if(probe_lanes) begin
+                  hdr_bt_sda_out={3{r.data[i][j]}};
+                  hdr_bt_sda_oe=probe_lanes;
+                end
+                @(posedge scl); @(negedge scl);
+              end
               read_turnaround=1;
               sda_out=0; sda_oe=(i+1==tx_count);
+              if(probe_lanes) hdr_bt_sda_out='0; // The format response is one byte, so T is zero.
               @(posedge scl); @(negedge scl);
+              if(probe_lanes) hdr_bt_sda_oe='0;
               read_turnaround=0;
               q.data.push_back(r.data[i][7:0]); q.count++;
               if(sda!==1) begin
@@ -933,7 +950,7 @@ endfunction
         end
       join_any
       disable fork;
-      sda_oe=0;
+      sda_oe=0; hdr_bt_sda_oe='0;
       if(length_limits_enable && private_sdr && q.write && q.data.size()>max_write_length) begin
         q.code=2;
         if(getstatus_enable) status_protocol_error=1;
