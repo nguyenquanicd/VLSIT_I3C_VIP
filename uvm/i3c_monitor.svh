@@ -258,6 +258,17 @@ class i3c_transfer extends uvm_sequence_item;
     return i3c_topology_pkg::decode_exchange_timing(bytes_q,profile);
   endfunction
 
+  function bit get_endxfer_readback(output logic [7:0] selector,setting);
+    selector='x; setting='x;
+    if(hdr || hdr_bt || aborted_by_reset || malformed || read_en!==1 ||
+       header_ack!==1 || group_addressed || observed_ccc!==i3c_topology_pkg::ENDXFER_DIRECT ||
+       !(observed_defining inside {i3c_topology_pkg::ENDXFER_SETUP,i3c_topology_pkg::ENDXFER_APPLY}) ||
+       words.size()!=1 || ninth.size()!=1 || ninth[0]!==0 ||
+       !i3c_topology_pkg::valid_ddr_endxfer(words[0][7:0])) return 0;
+    selector=observed_defining; setting=words[0][7:0];
+    return 1;
+  endfunction
+
   function bit get_hdr_bt_reset_action(output logic [7:0] selector,value);
     selector='x; value='x;
     if(!hdr_bt || aborted_by_reset || malformed || !read_en || header_ack!==1 ||
@@ -558,7 +569,8 @@ class i3c_monitor extends uvm_monitor;
         if(!accepted) begin item.malformed=1; item.reason="Invalid topology announcement"; end
         return;
       end
-      if(item.observed_ccc inside {8'h90,8'h94,8'h95,i3c_topology_pkg::MLANE_DIRECT} &&
+      if(item.observed_ccc inside {8'h90,8'h94,8'h95,i3c_topology_pkg::MLANE_DIRECT,
+                                   i3c_topology_pkg::ENDXFER_DIRECT} &&
          item.words.size()==2) begin
         if(item.ninth.size()!=2 || $isunknown(item.words[1][7:0]) ||
            item.ninth[1]!==~^item.words[1][7:0]) return;
@@ -623,6 +635,7 @@ class i3c_monitor extends uvm_monitor;
     end
     if(item.repeated_end && !item.malformed &&
        cmd inside {[8'h82:8'h85],i3c_topology_pkg::SETBRGTGT,i3c_topology_pkg::SETROUTE,8'h9a,8'h9b,8'h9c,
+                   i3c_topology_pkg::ENDXFER_DIRECT,
                    i3c_topology_pkg::MLANE_DIRECT}) begin
       pending_ccc=cmd;
       pending_defining=selector;

@@ -2,11 +2,15 @@
 
 ## Usage
 
-Use set_endxfer for directed or broadcast setup. It sends the setting with defining byte F7, applies with AA and reads back from the specified address. configured_ddr caches successful directed settings and calls flow_ddr. Status 8 indicates setup failure. Delete active_endxfer and capabilities on address changes or target reset. See the [MIPI ENDXFER FAQ](https://www.mipi.org/resources/I3C-frequently-asked-questions).
+Use `set_endxfer` to stage the setting with defining byte F7, confirm it by directed F7 readback, apply it with AA, and confirm the active setting by directed AA readback. A directed write may use an individual dynamic address or a known Group Address. For a group, the controller reads each member's dynamic address at both confirmation stages. It records that group's settings against the individual members only after all confirm. The shared group ACK alone does not establish that every Target received the write.
+
+`configured_ddr` uses the confirmed settings for an individual Target or all members of a group, and the supplied write ACK and early-termination flags must match bits 4 and 5 of the setting. Status 8 indicates setup or argument failure. A failed apply or readback can leave some physical Targets configured. In that case the controller leaves the affected cache entries invalid. Reconfigure the group before using the new procedure.
+
+With address tracking enabled, passive `get_endxfer_readback` returns the verified selector and data byte from an addressed SDR readback. See [MIPI I3C Basic v1.2 ENDXFER configuration](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=291).
 
 ## Integration
 
-Use settings and write ACK flags supported by the target. Broadcast affects all participating targets. The addressed target provides readback.
+Broadcast writes affect all participating Targets. Use a known Group Address as the readback selector to check all of its recorded members, or a single dynamic address to check one Target. Invalidate cached ENDXFER settings and capabilities after an out-of-band address or Target reset. Before applying ENDXFER, the responder can use its manually configured HDR-DDR ACK and early-termination policy. An applied setting controls those features and CRC after early termination.
 
 Use sim/i3c_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
 

@@ -699,7 +699,34 @@ endfunction
 
   bit enable_hdr=0,write_ack=0,reject_next=0,crc_on_abort=0;
   byte unsigned staged_setting,active_setting,defining_byte;
+  bit staged_setting_valid,active_setting_valid,endxfer_defining_valid;
   int unsigned write_limit=0;
+
+  function automatic bit endxfer_address_ack(input bit read_en);
+    if(!enable_hdr || !endxfer_defining_valid) return 0;
+    case(defining_byte)
+      ENDXFER_SETUP: return !read_en || staged_setting_valid;
+      ENDXFER_APPLY: return read_en?active_setting_valid:staged_setting_valid;
+      default: return 0;
+    endcase
+  endfunction
+
+  function automatic void apply_endxfer_write(input packet q,input octet_t selector,value);
+    case(selector)
+      ENDXFER_SETUP: begin
+        if(!valid_ddr_endxfer(value)) q.code=2;
+        else begin staged_setting=value; staged_setting_valid=1; end
+      end
+      ENDXFER_APPLY: begin
+        if(value!=ENDXFER_APPLY || !staged_setting_valid) q.code=2;
+        else begin
+          active_setting=staged_setting; active_setting_valid=1;
+          crc_on_abort=active_setting[7:6]==2'b01;
+        end
+      end
+      default: q.code=2;
+    endcase
+  endfunction
   function automatic logic [1:0] ddr_parity(logic [15:0] word_value);
     return {^(word_value&16'haaaa),~^(word_value&16'h5555)};
   endfunction
@@ -859,7 +886,7 @@ endfunction
     logic [9:0] trailer;
     logic first,second,v;
     logic [4:0] crc;
-    bit rd,terminated,mapped,pending_match;
+    bit rd,terminated,mapped,pending_match,effective_write_ack,write_early_enabled;
     hdr_window_t win;
     q=new();
     q.code=0;
@@ -870,6 +897,8 @@ endfunction
       wait(1'b0);
     end
     rd=cmd[17]; q.meta=cmd[17:10]; q.address=cmd[9:3]; q.write=!rd;
+    effective_write_ack=active_setting_valid?!active_setting[4]:write_ack;
+    write_early_enabled=!active_setting_valid || !active_setting[5];
     if(cmd[19:18]!==1 || cmd[1:0]!==ddr_parity(cmd[17:2]) || cmd[0]!==1 ||
        $isunknown(cmd)) q.code=2;
     crc=ddr_crc(31,cmd[17:2]);
@@ -897,10 +926,10 @@ endfunction
       end else if(win.read_only || register_read_only) q.code=8;
     end else if(rd && !take_key({1'b1,q.meta[7:0],q.address[6:0]},r)) next_reply(r);
     edge_bit(0,0,first);
-    if((rd || write_ack) && (reject_next || q.code || (rd && !r.data.size()))) begin
+    if((rd || effective_write_ack) && (reject_next || q.code || (rd && !r.data.size()))) begin
       reject_next=0; edge_bit(0,0,v); q.code=6; notify_request(q); return;
     end
-    edge_bit(rd || write_ack,0,second);
+    edge_bit(rd || effective_write_ack,0,second);
     if(first!==1 || second!==0) q.code=1;
     if(rd) begin
       if(pending_match && !q.code) begin
@@ -930,7 +959,7 @@ endfunction
         if($isunknown(word_bits) || word_bits[1:0]!==ddr_parity(word_bits[17:2])) q.code=2;
         crc=ddr_crc(crc,word_bits[17:2]); q.data.push_back(word_bits[17:2]);
         edge_bit(0,0,first);
-        terminated=first && write_limit && q.data.size()>=write_limit;
+        terminated=first && write_early_enabled && write_limit && q.data.size()>=write_limit;
         edge_bit(terminated,0,second);
         if(!first || terminated) break;
         if(second!==1) q.code=1;
@@ -964,6 +993,7 @@ endfunction
                   group_addresses[h[7:1]];
       if(h==8'hfc) begin
         daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
+        endxfer_defining_valid=0;
         handoff_selector_seen=0; handoff_selector='x; mlane_selector='x;
       end
       virtual_manager=(bridge_enable || routing_enable) && assigned && h[7:1]==dynamic_addr;
@@ -994,6 +1024,7 @@ endfunction
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (group_match && !h[0] && (!direct_pending || (group_accepts_ccc(ccc) &&
             (ccc!=MLANE_DIRECT || mlane_ack(h,1)) &&
+            (ccc!=ENDXFER_DIRECT || endxfer_address_ack(0)) &&
             (ccc!=SETXTIME_DIRECT || timing_control_enable)))) ||
           (assigned && h[7:1]==dynamic_addr && !(direct_pending && ccc==8'h87) &&
            !(direct_pending && group_capacity && ccc==8'h9b &&
@@ -1010,6 +1041,7 @@ endfunction
            !(direct_pending && directed_activity_ccc(ccc) && h[0]) &&
            !(direct_pending && ccc==SETBRGTGT && (!bridge_enable || h[0])) &&
            !(direct_pending && ccc==SETROUTE && (!routing_enable || h[0])) &&
+           !(direct_pending && ccc==ENDXFER_DIRECT && !endxfer_address_ack(h[0])) &&
            !(h[0] && !direct_pending && pending_read_active &&
              !pending_read_hdr_bt && !pending_read_hdr_ddr &&
              length_limits_enable &&
@@ -1027,7 +1059,7 @@ endfunction
         if(wake_nack) activity_nacks++;
         // Preserve multi-target CCC context across another target's segment.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME,8'h91}) || directed_event_ccc(ccc) ||
-                              directed_activity_ccc(ccc) || ccc inside {SETBRGTGT,SETROUTE} ||
+                              directed_activity_ccc(ccc) || ccc inside {SETBRGTGT,SETROUTE,ENDXFER_DIRECT} ||
                               (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                               (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
@@ -1081,7 +1113,7 @@ endfunction
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME}) || directed_event_ccc(ccc) ||
-                       directed_activity_ccc(ccc) || ccc inside {SETBRGTGT,SETROUTE} ||
+                       directed_activity_ccc(ccc) || ccc inside {SETBRGTGT,SETROUTE,ENDXFER_DIRECT} ||
                        (ccc==8'h8e && (bridge_enable || routing_enable)) ||
                        (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                        (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc);
@@ -1149,8 +1181,9 @@ endfunction
               r=read_target_information(GETSTATUS);
             end else if(enable_hdr && q.meta==8'he0) begin
               r=new(); r.data.push_back(1);
-            end else if(enable_hdr && q.meta==8'h92 && defining_byte=='hf7) begin
-              r=new(); r.data.push_back(active_setting);
+            end else if(q.meta==ENDXFER_DIRECT) begin
+              r=new();
+              r.data.push_back(defining_byte==ENDXFER_SETUP?staged_setting:active_setting);
             end else if(!take_key({1'b0,q.meta[7:0],q.address[6:0]},r)) next_reply(r);
             tx_count=r.data.size();
             if(length_limits_enable && private_sdr && max_read_length<tx_count)
@@ -1203,14 +1236,9 @@ endfunction
             if(h==8'hfc && ccc inside {MLANE_BCAST,MLANE_DIRECT} && q.data.size()>1 &&
                (q.data.size()==2 || ccc==MLANE_DIRECT))
               mlane_selector=q.data.size()==2 && !q.code?v:'x;
-            if(enable_hdr && h==8'hfc && q.data.size()==2) defining_byte=v;
-            if(enable_hdr && ((q.meta==8'h92 && q.data.size()==1) ||
-               (h==8'hfc && ccc=='h12 && q.data.size()==3)) && !q.code) begin
-              if(defining_byte=='hf7) staged_setting=v;
-              if(defining_byte=='haa && v=='haa) begin
-                active_setting=staged_setting;
-                crc_on_abort=active_setting[7:6]==1;
-              end
+            if(enable_hdr && h==8'hfc && ccc==ENDXFER_DIRECT && q.data.size()>1) begin
+              defining_byte=v;
+              endxfer_defining_valid=q.data.size()==2 && !q.code;
             end
             if((q.meta inside {8'h87,8'h88}) && q.data.size()==1) begin
               if(!q.code && !$isunknown(v) && !v[0] && legal_da(v[7:1]) &&
@@ -1310,6 +1338,16 @@ endfunction
       if(private_regs) finish_private(q);
       if(q.write && q.meta==SETBRGTGT && bridge_enable) apply_bridge_targets(q);
       if(q.write && q.meta==SETROUTE && routing_enable) apply_routes(q);
+      if(enable_hdr && q.write && !q.code && !enter_hdr) begin
+        if(h==8'hfc && q.data.size() && q.data[0]==ENDXFER_BCAST) begin
+          q.meta=ENDXFER_BCAST;
+          if(q.data.size()!=3) q.code=2;
+          else apply_endxfer_write(q,q.data[1][7:0],q.data[2][7:0]);
+        end else if(q.meta==ENDXFER_DIRECT) begin
+          if(q.data.size()!=1) q.code=2;
+          else apply_endxfer_write(q,defining_byte,q.data[0][7:0]);
+        end
+      end
       if(q.write && !q.code && route_match) route_counter[route_id]++;
       if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]===SETAASA) begin
         q.meta=SETAASA;
@@ -1655,6 +1693,7 @@ endfunction
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
+      staged_setting_valid=0; active_setting_valid=0; endxfer_defining_valid=0;
       hdr_bt_dynamic_format=0;
       foreach(hdr_bt_group_formats[g]) hdr_bt_group_formats[g]=0;
       if(action==8'h02 || !peripheral_reset_keeps_address) begin
@@ -1720,6 +1759,7 @@ endfunction
       end
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
       virtual_detect_flag=0;
+      staged_setting_valid=0; active_setting_valid=0; endxfer_defining_valid=0; crc_on_abort=0;
       vendor_test_active=0; daa_pid_valid=0;
       target_reset_patterns=0; last_target_reset=0;
       role_offers_committed=0; last_role_response='x;
