@@ -35,11 +35,21 @@ class i3c_transfer extends uvm_sequence_item;
   logic [63:0] target_identity;
   logic [7:0] observed_ccc,observed_defining;
   function bit get_bus_context(output logic [7:0] bus_context,
-                               output logic [7:0] context_data[$]);
+                               output logic [7:0] context_data[$],
+                               input int unsigned hdr_context_data_count=0);
     bus_context='x;
     context_data.delete();
-    if(hdr || aborted_by_reset || malformed || header!==8'hfc || header_ack!==1 ||
-       observed_ccc!==8'h0c || words.size()<2 || ninth.size()!=words.size()) return 0;
+    if(aborted_by_reset || malformed || header!==8'hfc || header_ack!==1 ||
+       observed_ccc!==i3c_topology_pkg::SETBUSCON || words.size()<2) return 0;
+    if(hdr_bt) begin
+      if(hdr_bt_status!=BT_OK || terminated ||
+         !bt_has_context_length(words.size(),hdr_context_data_count,words[words.size()-1][7:0])) return 0;
+      foreach(words[i]) if($isunknown(words[i][7:0])) return 0;
+      bus_context=words[0][7:0];
+      for(int i=1;i<=hdr_context_data_count;i++) context_data.push_back(words[i][7:0]);
+      return 1;
+    end
+    if(hdr || ninth.size()!=words.size()) return 0;
     foreach(words[i])
       if($isunknown(words[i][7:0]) || ninth[i]!==~^words[i][7:0]) return 0;
     bus_context=words[1][7:0];
@@ -362,7 +372,7 @@ class i3c_monitor extends uvm_monitor;
          !item.ninth.size() || $isunknown(item.words[0][7:0]) ||
          item.ninth[0]!==~^item.words[0][7:0]) return;
       item.observed_ccc=item.words[0][7:0];
-      if(item.observed_ccc===8'h0c && item.words.size()<2) begin
+      if(item.observed_ccc===i3c_topology_pkg::SETBUSCON && item.words.size()<2) begin
         item.malformed=1; item.reason="SETBUSCON context byte missing"; return;
       end
       if(item.observed_ccc inside {i3c_topology_pkg::DEFTGTS,i3c_topology_pkg::DEFGRPA}) begin

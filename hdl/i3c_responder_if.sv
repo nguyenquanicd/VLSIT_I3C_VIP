@@ -158,6 +158,7 @@ endfunction
   end
   bit [255:0] supported_bus_contexts='0;
   bit [255:0] active_bus_contexts='0;
+  int unsigned hdr_bt_bus_context_data_bytes[bit [7:0]];
 
   bit [15:0] reset_mwl='1,reset_mrl='1,mwl_min=1,mrl_min=1,mwl_max='1,mrl_max='1;
   bit [7:0] reset_mibi=0;
@@ -934,8 +935,8 @@ endfunction
         end
       end
       if(private_regs) finish_private(q);
-      if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]==8'h0c) begin
-        q.meta=8'h0c;
+      if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]==SETBUSCON) begin
+        q.meta=SETBUSCON;
         if(q.data.size()<2) q.code=2;
         if(!q.code && supported_bus_contexts[q.data[1][7:0]])
           active_bus_contexts[q.data[1][7:0]]=1;

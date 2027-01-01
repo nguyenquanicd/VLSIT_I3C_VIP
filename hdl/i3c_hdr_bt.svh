@@ -38,8 +38,17 @@ package i3c_hdr_bt_pkg;
   typedef bt_ccc_endpoint_t bt_ccc_endpoints_t[$];
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
-    return opcode inside {[8'h00:8'h05], [8'h80:8'h85], DEFTGTS, DEFGRPA, [8'h09:8'h0a], [8'h89:8'h8c],
+    return opcode inside {[8'h00:8'h05], [8'h80:8'h85], DEFTGTS, DEFGRPA, SETBUSCON, [8'h09:8'h0a], [8'h89:8'h8c],
                           8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT};
+  endfunction
+
+  function automatic bit bt_has_context_length(input int unsigned wire_count,context_data_count,
+                                               input logic [7:0] final_byte);
+    int unsigned logical_count;
+    if(context_data_count>=wire_count) return 0;
+    logical_count=context_data_count+1;
+    if(logical_count%2) return wire_count==logical_count+1 && final_byte===0;
+    return wire_count==logical_count;
   endfunction
 
   function automatic bit bt_ccc_is_topology(input logic [7:0] opcode);

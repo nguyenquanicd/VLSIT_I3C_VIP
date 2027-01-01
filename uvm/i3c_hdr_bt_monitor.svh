@@ -129,7 +129,8 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
       if((hdr_header.read_en && !body.size()) ||
          (hdr_header.address==7'h7e && !$isunknown(opcode) && opcode[7] && body.size()) ||
          ((opcode inside {8'h2c,8'h9c}) && body.size()) ||
-         ((opcode===8'h9b || bt_ccc_is_topology(opcode)) && !body.size())) status=BT_FRAMING;
+         ((opcode inside {8'h9b,i3c_topology_pkg::SETBUSCON} || bt_ccc_is_topology(opcode)) &&
+          !body.size())) status=BT_FRAMING;
       else begin
         bit terminated;
         status=decode_hdr_bt_body(body,hdr_header,opcode,defining_byte,payload,

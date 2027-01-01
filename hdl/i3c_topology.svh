@@ -2,7 +2,11 @@
 package i3c_topology_pkg;
   timeunit 1ns; timeprecision 1ps;
 
-  localparam logic [7:0] DEFTGTS=8'h08, DEFGRPA=8'h2b;
+  localparam logic [7:0] DEFTGTS=8'h08, DEFGRPA=8'h2b, SETBUSCON=8'h0c;
+
+  function automatic bit valid_basic_bus_context(input logic [7:0] bus_context);
+    return !$isunknown(bus_context) && (bus_context[7:6]!=0 || bus_context[4]);
+  endfunction
   typedef bit [6:0] address_t;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];

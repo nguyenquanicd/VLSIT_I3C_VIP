@@ -170,6 +170,7 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
      (expected_bytes>=0 && (terminated || payload.size()!=expected_bytes)) ||
      (bt_ccc_has_event_mask(message_ccc) && (terminated || logical_length<0)) ||
      (bt_ccc_is_topology(message_ccc) && (terminated || bt_topology_length(message_ccc,payload,1)<0)) ||
+     (message_ccc===SETBUSCON && (terminated || payload.size()<2 || $isunknown(payload[0]))) ||
      (message_ccc inside {8'h0a,8'h8a} &&
       (terminated || logical_length<0 || (message_ccc==8'h8a && logical_length==3 && !bcr[2]))))
     status=BT_FRAMING;
@@ -351,7 +352,7 @@ task automatic receive_hdr_bt_message();
       if(!$isunknown(message_ccc)) notice.side.push_back(message_selector);
       if(!body_completed)
         status=(data_started || expected_bytes>0 || bt_ccc_is_topology(message_ccc) ||
-                (message_ccc inside {8'h0a,8'h8a}))?BT_TRUNCATED:BT_OK;
+                (message_ccc inside {8'h0a,8'h8a,SETBUSCON}))?BT_TRUNCATED:BT_OK;
       if(status==BT_OK || status==BT_TERMINATED) begin
         int logical_length;
         logical_length=bt_ccc_is_topology(message_ccc) ? bt_topology_length(message_ccc,bytes_q,1) :
@@ -395,6 +396,16 @@ task automatic receive_hdr_bt_message();
         topology_notice.data.push_front(message_ccc);
         receive_topology(topology_notice);
         if(topology_notice.code) notice.code=int'(BT_FRAMING);
+      end
+      if(status==BT_OK && message_ccc===SETBUSCON && supported_bus_contexts[bytes_q[0]]) begin
+        int unsigned context_data_count=0;
+        if(hdr_bt_bus_context_data_bytes.exists(bytes_q[0]))
+          context_data_count=hdr_bt_bus_context_data_bytes[bytes_q[0]];
+        if(bt_has_context_length(bytes_q.size(),context_data_count,bytes_q[bytes_q.size()-1])) begin
+          active_bus_contexts[bytes_q[0]]=1;
+          if(notice.data.size()>1+context_data_count) void'(notice.data.pop_back());
+          notice.count=notice.data.size();
+        end else notice.code=int'(BT_FRAMING);
       end
       notify_request(notice);
     end

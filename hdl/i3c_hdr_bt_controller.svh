@@ -490,12 +490,14 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     selected_targets[endpoints[i].address]=1;
   end
   supplied_payload=bt_ccc_has_event_mask(opcode) || bt_ccc_is_topology(opcode) ||
-                   opcode inside {8'h0a,8'h8a,8'h9b};
+                   opcode inside {8'h0a,8'h8a,8'h9b,SETBUSCON};
   if(supplied_payload) begin
     if(ccc_payloads.size()!=endpoints.size()) return;
     foreach(ccc_payloads[i]) begin
       if(bt_ccc_has_event_mask(opcode)) begin
         if(ccc_payloads[i].size()!=1 || !ccc_payloads[i][0] || (ccc_payloads[i][0]&8'hf4)) return;
+      end else if(opcode===SETBUSCON) begin
+        if(!ccc_payloads[i].size() || !valid_basic_bus_context(ccc_payloads[i][0])) return;
       end else if(bt_ccc_is_topology(opcode)) begin
         if(bt_topology_length(opcode,ccc_payloads[i],0)<0) return;
       end else if(opcode==8'h9b) begin

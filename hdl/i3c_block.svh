@@ -115,10 +115,10 @@ task automatic set_bus_context(input logic [7:0] bus_context,
   bit [7:0] payload[$];
   ack=0;
   // A version announcement from an I3C Basic controller must set bit 4.
-  if($isunknown(bus_context) || (bus_context[7:6]==0 && !bus_context[4])) return;
+  if(!valid_basic_bus_context(bus_context)) return;
   payload=context_data;
   payload.push_front(bus_context);
-  ccc_write(8'h0c,7'h7e,payload,ack);
+  ccc_write(SETBUSCON,7'h7e,payload,ack);
 endtask
 
 function automatic bit legal_da(input bit [6:0] a);

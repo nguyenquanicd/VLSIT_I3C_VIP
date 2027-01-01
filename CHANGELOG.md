@@ -209,3 +209,7 @@ See [HDR-BT MLANE queries](spec/hdr_bt_mlane_get.md). Runtime qualification rema
 ## HDR-BT topology announcements
 
 See [HDR-BT topology announcements](spec/hdr_bt_topology.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT bus context announcements
+
+See [HDR-BT bus context announcements](spec/bus_context.md#hdr-bt-broadcast-context). Runtime qualification remains NOT_RUN.
