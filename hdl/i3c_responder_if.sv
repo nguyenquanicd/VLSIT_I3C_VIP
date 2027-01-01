@@ -74,6 +74,7 @@ endfunction
   bit [47:0] pid;
   bit [7:0] bcr,dcr,ccc;
   bit bridge_enable;
+  bit virtual_detect_enable,virtual_detect_flag;
   bridge_targets_t bridge_targets;
   logic [15:0] bridge_endpoint_id[address_t];
   bit routing_enable;
@@ -181,18 +182,22 @@ endfunction
            (selector==8'h82 && whole_target_reset_supported);
   endfunction
 
-  function automatic bit rstact_target_ack(input bit rd);
+  function automatic bit rstact_target_ack(input bit rd,input bit virtual_target=0);
     if(!rstact_direct_valid) return 0;
+    if(rstact_direct_selector==VIRTUAL_DETECT) return virtual_detect_enable && virtual_target;
+    if(rstact_direct_selector==VIRTUAL_INDICATION) return rd;
     return rd?rstact_read_supported(rstact_direct_selector):
               rstact_action_supported(rstact_direct_selector);
   endfunction
 
-  function automatic packet rstact_response(input octet_t selector);
+  function automatic packet rstact_response(input octet_t selector,input bit virtual_target=0);
     packet reply;
     reply=new();
     case(selector)
       8'h81: reply.data.push_back(peripheral_reset_return);
       8'h82: reply.data.push_back(whole_reset_return);
+      VIRTUAL_DETECT: reply.data.push_back(32'(virtual_detect_flag));
+      VIRTUAL_INDICATION: reply.data.push_back(32'(virtual_detect_enable && virtual_target));
       default: reply.data.push_back(reset_action_valid?reset_action:8'h80);
     endcase
     return reply;
@@ -540,6 +545,8 @@ endfunction
         (controller_capable() && role_delay_enable) || bcr[0];
     if(command==GETSTATUS && handoff_selector===8'h00)
       return getstatus_enable || controller_capable();
+    if(command==GETCAPS && handoff_selector===8'h00) return 1;
+    if(command==GETCAPS && handoff_selector===VTCAPS) return bridge_enable || routing_enable;
     if(!controller_capable() || handoff_selector!==ROLE_SELECTOR) return 0;
     case(command)
       GETSTATUS: return role_precr_enable;
@@ -547,6 +554,18 @@ endfunction
       GETCAPS: return role_capabilities_enable || controller_pass_back_enabled();
       default: return 0;
     endcase
+  endfunction
+
+  function automatic bit [7:0] manager_bcr();
+    return bcr | ((bridge_enable || routing_enable)?8'h10:8'h00);
+  endfunction
+
+  function automatic packet virtual_capabilities(input bit [2:0] target_type);
+    packet response;
+    response=new();
+    response.data.push_back({2'b00,virtual_detect_enable && target_reset_enable,2'b00,target_type});
+    response.data.push_back(8'h04);
+    return response;
   endfunction
   bit share_with_controller;
   wire local_controller_drives;
@@ -755,7 +774,7 @@ endfunction
       endcase
     end else if(selector==0) begin
       case(command)
-        8'h8e: response.data.push_back(bcr);
+        8'h8e: response.data.push_back(manager_bcr());
         8'h8f: response.data.push_back(dcr);
         GETSTATUS: if(getstatus_enable || controller_capable()) begin
           foreach(event_queue[i])
@@ -769,13 +788,15 @@ endfunction
           response.data.push_back(8'h00);
         end
         GETCAPS: begin
-          advertised_groups=group_capacity>=3?2'd3:group_capacity[1:0];
+          advertised_groups=(bridge_enable || routing_enable)?2'd0:
+                             group_capacity>=3?2'd3:group_capacity[1:0];
           response.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
           response.data.push_back({2'b00,advertised_groups,4'h2});
-          if(status_selector || capability_selector || hdr_bt_crc32_enable || hdr_bt_ccc_enable ||
-             mlane_enabled)
+          if(status_selector || capability_selector || bridge_enable || routing_enable ||
+             hdr_bt_crc32_enable || hdr_bt_ccc_enable || mlane_enabled)
             response.data.push_back({2'b0,hdr_bt_enable && hdr_bt_crc32_enable,
-                                     status_selector,capability_selector,2'b0,mlane_enabled});
+                                     status_selector,capability_selector || bridge_enable || routing_enable,
+                                     2'b0,mlane_enabled});
           if(hdr_bt_enable && hdr_bt_ccc_enable) response.data.push_back(8'h08);
         end
         default: ;
@@ -870,6 +891,8 @@ endfunction
       logic [7:0] h,v;
       bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
       bit enter_bt,address_selected,wake_nack,bridge_match,route_match,static_route_manager;
+      bit virtual_alias,virtual_direct,virtual_manager,suppress_virtual_notice;
+      bit [2:0] virtual_type;
       octet_t route_id;
       enter_hdr=0; enter_bt=0;
       q=new(); q.code=0; q.count=0; restart=0; read_turnaround=0;
@@ -880,6 +903,19 @@ endfunction
         daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
         handoff_selector_seen=0; handoff_selector='x; mlane_selector='x;
       end
+      virtual_manager=(bridge_enable || routing_enable) && assigned && h[7:1]==dynamic_addr;
+      virtual_alias=!$isunknown(h) &&
+                    ((routing_enable && route_by_address.exists(h[7:1])) ||
+                     (bridge_enable && assigned && bridge_endpoint_id.exists(h[7:1])));
+      virtual_type=routing_enable && (virtual_manager || route_by_address.exists(h[7:1]))?3'd3:3'd1;
+      virtual_direct=virtual_alias && direct_pending &&
+                     ((h[0] && ccc==8'h8e) ||
+                      (h[0] && ccc==GETCAPS &&
+                       (!handoff_selector_seen || handoff_selector inside {8'h00,VTCAPS})) ||
+                      (target_reset_enable && ccc==RSTACT_DIRECT &&
+                       rstact_direct_selector inside {8'h00,VIRTUAL_DETECT,VIRTUAL_INDICATION} &&
+                       rstact_target_ack(h[0],1)));
+      suppress_virtual_notice=0;
       bridge_match=bridge_enable && assigned && !direct_pending && !$isunknown(h) &&
                     bridge_endpoint_id.exists(h[7:1]);
       route_match=routing_enable && !direct_pending && !$isunknown(h) &&
@@ -887,7 +923,7 @@ endfunction
       if(route_match) route_id=route_by_address[h[7:1]];
       static_route_manager=routing_enable && direct_pending && ccc==SETROUTE &&
                            !h[0] && legal_da(static_addr) && h[7:1]==static_addr;
-      address_selected=!$isunknown(h) && (bridge_match || static_route_manager ||
+      address_selected=!$isunknown(h) && (bridge_match || static_route_manager || virtual_direct ||
           (route_match && (!h[0] || route_read_results.exists(route_id))) ||
           h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
@@ -914,7 +950,8 @@ endfunction
              role_stale || role_delayed() || !controller_pass_back_ready())) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
            !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b)) &&
-           !(target_reset_enable && direct_pending && ccc==8'h9a && !rstact_target_ack(h[0]))));
+           !(target_reset_enable && direct_pending && ccc==8'h9a &&
+             !rstact_target_ack(h[0],virtual_manager))));
       @(negedge scl);
       wake_nack=address_selected && $realtime<wake_deadline;
       if(!address_selected || wake_nack) begin
@@ -937,12 +974,15 @@ endfunction
       if(target_reset_enable && direct_pending && ccc==8'h90 && h[7:1]!=7'h7e)
         reset_escalation=0;
       if(target_reset_enable && direct_pending && ccc==8'h9a && h[7:1]!=7'h7e) begin
-        reset_escalation=0;
-        if(!h[0]) begin reset_action=rstact_direct_selector; reset_action_valid=1; end
+        if(!(rstact_direct_selector inside {VIRTUAL_DETECT,VIRTUAL_INDICATION}))
+          reset_escalation=0;
+        if(!h[0] && rstact_direct_selector!=VIRTUAL_DETECT) begin
+          reset_action=rstact_direct_selector; reset_action_valid=1;
+        end
       end
       if(h==8'hfd && daa) begin
         bit [63:0] stream;
-        stream={pid,bcr,dcr};
+        stream={pid,manager_bcr(),dcr};
         for(int i=63;i>=0;i--) begin
           sda_oe=!stream[i]; @(posedge scl);
           if(stream[i] && !sda) begin sda_oe=0; return; end
@@ -972,6 +1012,7 @@ endfunction
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME}) || directed_event_ccc(ccc) ||
                        directed_activity_ccc(ccc) || ccc inside {SETBRGTGT,SETROUTE} ||
+                       (ccc==8'h8e && (bridge_enable || routing_enable)) ||
                        (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                        (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc);
       end
@@ -980,7 +1021,14 @@ endfunction
           if(h[0]) begin
             int unsigned tx_count;
             bit [3:1] probe_lanes;
-            if(route_match) begin
+            if(q.meta==GETCAPS && handoff_selector_seen && handoff_selector===VTCAPS &&
+               (virtual_manager || virtual_alias)) begin
+              r=virtual_capabilities(virtual_type);
+            end else if(virtual_alias && q.meta==8'h8e) begin
+              r=new(); r.data.push_back(8'h10);
+            end else if(virtual_alias && q.meta==GETCAPS) begin
+              r=new(); r.data='{8'h00,8'h02,8'h08};
+            end else if(route_match) begin
               r=route_read_results[route_id].pop_front();
               if(!route_read_results[route_id].size()) route_read_results.delete(route_id);
               q.side[1]=r.id;
@@ -996,7 +1044,7 @@ endfunction
                        role_ccc(q.meta[7:0])) begin
               r=read_target_information(q.meta[7:0],handoff_selector);
             end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable() ||
-                                                 hdr_bt_enable)) begin
+                                                 hdr_bt_enable || virtual_manager)) begin
               r=read_target_information(GETCAPS);
             end else if(q.meta==GETMXDS && (controller_capable() || bcr[0])) begin
               r=read_target_information(GETMXDS);
@@ -1016,7 +1064,7 @@ endfunction
             end else if(timing_control_enable && q.meta==GETXTIME) begin
               r=timing_response();
             end else if(target_reset_enable && q.meta==RSTACT_DIRECT) begin
-              r=rstact_response(rstact_direct_selector);
+              r=rstact_response(rstact_direct_selector,virtual_manager || virtual_alias);
             end else if((getstatus_enable || controller_capable()) && getstatus_format1 && q.meta==GETSTATUS) begin
               r=read_target_information(GETSTATUS);
             end else if(enable_hdr && q.meta==8'he0) begin
@@ -1128,6 +1176,25 @@ endfunction
          rstact_action_supported(q.data[1][7:0])) begin
         reset_action=q.data[1][7:0]; reset_action_valid=1; reset_escalation=0;
       end
+      if(target_reset_enable && virtual_detect_enable) begin
+        if(h==8'hfc && q.data.size()>=2 && q.data[0] inside {8'h2a,RSTACT_DIRECT}) begin
+          suppress_virtual_notice=q.data[1] inside {VIRTUAL_DETECT,VIRTUAL_INDICATION};
+          if(!q.code && q.data.size()==2 && q.data[0]==8'h2a && q.data[1]==0 &&
+             virtual_detect_flag) begin
+            virtual_detect_flag=0;
+            suppress_virtual_notice=1;
+          end
+        end else if(q.meta==RSTACT_DIRECT) begin
+          suppress_virtual_notice=rstact_direct_selector inside {VIRTUAL_DETECT,VIRTUAL_INDICATION};
+          if(!q.code && q.write && !q.data.size()) begin
+            if(rstact_direct_selector==VIRTUAL_DETECT) virtual_detect_flag=1;
+            else if(rstact_direct_selector==0 && virtual_detect_flag) begin
+              virtual_detect_flag=0;
+              suppress_virtual_notice=1;
+            end
+          end
+        end
+      end
       if(mlane_enabled && q.write && !enter_hdr) begin
         if(h==8'hfc && q.data.size() && q.data[0]==MLANE_BCAST) write_mlane(q,1,0);
         else if(q.meta==MLANE_DIRECT) write_mlane(q,0,group_match);
@@ -1221,7 +1288,7 @@ endfunction
         q.side.push_back(32'(!restart));
         if(!restart) role_offers_committed++;
       end
-      notify_request(q);
+      if(!suppress_virtual_notice) notify_request(q);
       if(enter_bt) begin
         receive_hdr_bt_message();
         return;
@@ -1504,6 +1571,7 @@ endfunction
         if(rst_n===1) continue;
       end
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
+      virtual_detect_flag=0;
       target_reset_patterns=0; last_target_reset=0;
       role_offers_committed=0; last_role_response='x;
       role_stale=0; role_waiting_groups=0; role_processing_until=0; apply_activity_hint(0);

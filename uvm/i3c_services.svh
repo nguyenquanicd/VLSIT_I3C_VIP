@@ -114,6 +114,22 @@ class i3c_set_routes_cmd extends i3c_service_item;
 endclass
 typedef i3c_service_seq #(i3c_set_routes_cmd) i3c_set_routes_seq;
 
+class i3c_read_virtual_caps_cmd extends i3c_service_item;
+  bit [6:0] p_addr;
+  i3c_topology_pkg::virtual_caps_t p_caps;
+  `uvm_object_utils_begin(i3c_read_virtual_caps_cmd)
+    `uvm_field_int(p_addr,UVM_DEFAULT)
+    `uvm_field_int(p_caps,UVM_DEFAULT)
+  `uvm_object_utils_end
+  function new(string name="i3c_read_virtual_caps_cmd");
+    super.new(name);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.read_virtual_caps(p_addr,p_caps,status);
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_read_virtual_caps_cmd) i3c_read_virtual_caps_seq;
+
 class i3c_assign_addresses_cmd extends i3c_service_item;
   `uvm_object_utils(i3c_assign_addresses_cmd)
   bit [6:0] p_addresses[$]; // input

@@ -302,6 +302,15 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
   if(status) payload.delete();
 endtask
 
+task automatic read_virtual_caps(input bit [6:0] dest,output virtual_caps_t caps,
+                                 output int unsigned status);
+  logic [7:0] response[$];
+  caps='0; status=1;
+  if(rst_n!==1 || group_members.exists(dest)) return;
+  ccc_read_bytes(GETCAPS,dest,1,2,response,status,1,VTCAPS);
+  if(!decode_virtual_caps(response,caps) && !status) status=4;
+endtask
+
 task automatic set_exchange_timing(input bit broadcast,input address_t address,
                                    input octet_t subcommand,output bit ack);
   ack=0;
@@ -322,9 +331,15 @@ task automatic rstact_read(input bit [6:0] dest,input byte unsigned selector,
   logic [7:0] result[$];
   value='x;
   status=1;
-  if(!(selector inside {8'h00,8'h01,8'h02,8'h81,8'h82})) return;
+  if(!(selector inside {8'h00,8'h01,8'h02,8'h81,8'h82,VIRTUAL_DETECT,VIRTUAL_INDICATION})) return;
   ccc_read_bytes(8'h9a,dest,1,1,result,status,1,selector);
   if(!status) value=result[0];
+endtask
+
+task automatic set_virtual_detect(input address_t dest,input bit enable_flag,output bit ack);
+  ack=0;
+  if(rst_n!==1 || !legal_da(dest) || group_members.exists(dest)) return;
+  ccc_write(RSTACT_DIRECT,dest,{enable_flag?VIRTUAL_DETECT:8'h00},ack);
 endtask
 
 task automatic get_status(input bit [6:0] dest,

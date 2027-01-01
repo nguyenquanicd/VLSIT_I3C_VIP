@@ -12,6 +12,7 @@ package i3c_topology_pkg;
   typedef octet_t payload_t[$];
   localparam octet_t GETSTATUS=8'h90, GETMXDS=8'h94, GETCAPS=8'h95, ROLE_SELECTOR=8'h91;
   localparam octet_t SETBRGTGT=8'h93, SETROUTE=8'h96;
+  localparam octet_t VTCAPS=8'h93, VIRTUAL_DETECT=8'h04, VIRTUAL_INDICATION=8'h84;
   localparam octet_t RSTACT_DIRECT=8'h9a;
   localparam octet_t SETXTIME_BCAST=8'h28,SETXTIME_DIRECT=8'h98,GETXTIME=8'h99;
   localparam octet_t TIMING_MODE0=8'hdf,TIMING_EXIT=8'hff;
@@ -200,6 +201,31 @@ package i3c_topology_pkg;
     end
     if(!valid_routes(manager,candidate)) return 0;
     routes=candidate;
+    return 1;
+  endfunction
+
+  typedef struct packed {
+    logic [2:0] target_type;
+    logic side_effects,shared_detect,has_second;
+    logic [1:0] bus_context;
+    logic address_remapping;
+    logic [1:0] interrupt_forwarding;
+  } virtual_caps_t;
+
+  function automatic bit decode_virtual_caps(input logic [7:0] bytes_q[$],
+                                              output virtual_caps_t caps);
+    caps='0;
+    if(!(bytes_q.size() inside {1,2}) || $isunknown(bytes_q[0])) return 0;
+    if(bytes_q.size()==2 && $isunknown(bytes_q[1])) return 0;
+    caps.target_type=bytes_q[0][2:0];
+    caps.side_effects=bytes_q[0][4];
+    caps.shared_detect=bytes_q[0][5];
+    caps.has_second=bytes_q.size()==2;
+    if(caps.has_second) begin
+      caps.bus_context=bytes_q[1][4:3];
+      caps.address_remapping=bytes_q[1][2];
+      caps.interrupt_forwarding=bytes_q[1][1:0];
+    end
     return 1;
   endfunction
 

@@ -98,6 +98,19 @@ class i3c_transfer extends uvm_sequence_item;
     return i3c_topology_pkg::decode_routes(header[7:1],words,routes);
   endfunction
 
+  function bit get_virtual_caps(output i3c_topology_pkg::virtual_caps_t caps);
+    logic [7:0] bytes_q[$];
+    caps='0;
+    if(hdr || hdr_bt || aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||
+       group_addressed || observed_ccc!==i3c_topology_pkg::GETCAPS ||
+       observed_defining!==i3c_topology_pkg::VTCAPS || ninth.size()!=words.size()) return 0;
+    foreach(words[i]) begin
+      if(ninth[i]!==(i+1<words.size())) return 0;
+      bytes_q.push_back(words[i][7:0]);
+    end
+    return i3c_topology_pkg::decode_virtual_caps(bytes_q,caps);
+  endfunction
+
   function bit get_controller_role_reply(output logic [7:0] reply,
                                           output bit committed);
     reply='x; committed=0;
