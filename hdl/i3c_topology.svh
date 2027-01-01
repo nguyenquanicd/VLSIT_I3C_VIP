@@ -17,6 +17,44 @@ package i3c_topology_pkg;
   function automatic bit valid_timing_subcommand(input logic [7:0] subcommand);
     return subcommand===TIMING_MODE0 || subcommand===TIMING_EXIT;
   endfunction
+  typedef struct {
+    bit present,valid,overflow,used_nominal_frequency;
+    logic [15:0] tc1;
+    logic [7:0] tc2;
+    realtime event_ns;
+  } mode0_timestamp_t;
+
+  class mode0_ibi_capture;
+    realtime ack_ns,mdb_t_ns;
+    time mdb_stall;
+  endclass
+
+  function automatic int unsigned timing_frequency_hz(input octet_t frequency);
+    return frequency==0 ? 32000 : 500000*int'(frequency);
+  endfunction
+
+  function automatic mode0_timestamp_t decode_mode0_timestamp(input logic [7:0] payload[$],
+      input realtime ack_ns,mdb_t_ns,input logic [7:0] nominal_frequency);
+    mode0_timestamp_t stamp;
+    stamp='{default:0};
+    if(payload.size()<4 || payload[0][7:5]!==3'b100 ||
+       $isunknown({payload[1],payload[2],payload[3]})) return stamp;
+    stamp.present=1;
+    stamp.tc1={payload[2],payload[1]};
+    stamp.tc2=payload[3];
+    stamp.overflow=stamp.tc1==16'hffff && stamp.tc2==8'hff;
+    if(stamp.overflow || !stamp.tc1 || mdb_t_ns<=ack_ns) return stamp;
+    if(stamp.tc2) begin
+      stamp.event_ns=ack_ns-(mdb_t_ns-ack_ns)*stamp.tc1/stamp.tc2;
+    end else begin
+      if($isunknown(nominal_frequency)) return stamp;
+      stamp.used_nominal_frequency=1;
+      stamp.event_ns=ack_ns-1.0e9*stamp.tc1/timing_frequency_hz(nominal_frequency);
+    end
+    stamp.valid=1;
+    return stamp;
+  endfunction
+
   localparam octet_t MLANE_BCAST=8'h2d, MLANE_DIRECT=8'h9d;
   localparam octet_t ML_FORMATS=8'hff, ML_RESET=8'h7f, ML_HDR_BT=8'h23;
   localparam octet_t ML_GROUP_CAPS=8'h9b, ML_GROUP_REPORT=8'h9c;

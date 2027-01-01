@@ -433,16 +433,17 @@ endtask
 task automatic event_frame(input bit [127:0] allowed,with_data,
     input bit allow_join,input int unsigned max_bytes,
     output logic [7:0] header,output logic [7:0] payload[$],output int unsigned status,
-    input bit [127:0] allowed_role='0);
+    input bit [127:0] allowed_role='0,input mode0_ibi_capture timing_capture=null);
   scl=1; sda_oe=0; wait(sda_in===0);
   sda_out=0; sda_oe=1; tick(); scl=0; sda_oe=0;
   for(int j=7;j>=0;j--) begin tick(); scl=1; tick(); header[j]=sda_in; scl=0; end
-  event_tail(allowed,with_data,allow_join,max_bytes,header,payload,status,allowed_role);
+  event_tail(allowed,with_data,allow_join,max_bytes,header,payload,status,allowed_role,timing_capture);
 endtask
 
 task automatic event_tail(input bit [127:0] allowed,with_data,
     input bit allow_join,input int unsigned max_bytes,input logic [7:0] header,
-    output logic [7:0] payload[$],output int unsigned status,input bit [127:0] allowed_role='0);
+    output logic [7:0] payload[$],output int unsigned status,input bit [127:0] allowed_role='0,
+    input mode0_ibi_capture timing_capture=null);
   logic [7:0] value;
   bit accept,read_data;
   payload.delete(); status=0;
@@ -453,12 +454,19 @@ task automatic event_tail(input bit [127:0] allowed,with_data,
     accept=allowed[header[7:1]] && (!read_data || max_bytes!=0);
   end else if(!header[0] && legal_da(header[7:1])) accept=allowed_role[header[7:1]];
   if(!accept && !status) status=2;
-  sda_oe=accept; sda_out=0; tick(); scl=1; tick(); scl=0; sda_oe=0;
+  sda_oe=accept; sda_out=0; tick(); scl=1;
+  if(timing_capture!=null && accept && read_data) timing_capture.ack_ns=$realtime;
+  tick(); scl=0; sda_oe=0;
   if(accept && read_data) repeat(max_bytes) begin
     for(int j=7;j>=0;j--) begin tick(); scl=1; tick(); value[j]=sda_in; scl=0; end
     payload.push_back(value);
     if($isunknown(value)) status=5;
-    tick(); scl=1; tick();
+    tick();
+    if(timing_capture!=null && payload.size()==1 && value[7:5]===3'b100 && timing_capture.mdb_stall)
+      #(timing_capture.mdb_stall);
+    scl=1;
+    if(timing_capture!=null && payload.size()==1) timing_capture.mdb_t_ns=$realtime;
+    tick();
     if(sda_in!==1) begin
       if(sda_in!==0) status=5;
       scl=0; break;
@@ -569,14 +577,19 @@ endtask
 
 task automatic receive_event(input bit [127:0] allowed,with_data,input bit allow_join,
     input int unsigned max_bytes,budget,output logic [7:0] header,
-    output logic [7:0] payload[$],output int unsigned status,input bit [127:0] allowed_role='0);
+    output logic [7:0] payload[$],output int unsigned status,input bit [127:0] allowed_role='0,
+    input mode0_ibi_capture timing_capture=null);
   bit done;
   status=1; header='x; payload.delete();
+  if(timing_capture!=null) begin
+    timing_capture.ack_ns=0.0;
+    timing_capture.mdb_t_ns=0.0;
+  end
   if(!budget) return;
   fork begin
     fork
       begin
-        event_frame(allowed,with_data,allow_join,max_bytes,header,payload,status,allowed_role);
+        event_frame(allowed,with_data,allow_join,max_bytes,header,payload,status,allowed_role,timing_capture);
         done=1;
       end
       repeat(budget) sample_edge();

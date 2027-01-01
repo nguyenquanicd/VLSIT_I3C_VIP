@@ -221,3 +221,7 @@ See [Read I3C reset action and recovery timing in HDR-BT](spec/hdr_bt_reset_read
 ## SDR and HDR-BT exchange timing commands
 
 See [I3C exchange timing commands in SDR and HDR-BT](spec/exchange_timing_cccs.md). Runtime qualification remains NOT_RUN.
+
+## I3C Basic Mode 0 IBI timestamps
+
+See [Mode 0 IBI timestamps](spec/mode0_ibi.md). Runtime qualification remains NOT_RUN.

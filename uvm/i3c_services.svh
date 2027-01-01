@@ -604,6 +604,10 @@ typedef i3c_service_seq #(i3c_set_dynamic_cmd) i3c_set_dynamic_seq;
 
 class i3c_receive_event_cmd extends i3c_service_item;
   `uvm_object_utils(i3c_receive_event_cmd)
+  bit p_mode0; // Decode Mode 0 timestamps when configured for the source.
+  bit [7:0] p_timing_frequency[bit [6:0]]; // GETXTIME frequency by address.
+  time p_mdb_stall;
+  i3c_topology_pkg::mode0_timestamp_t p_timestamp;
   bit [127:0] p_allowed; // input
   bit [127:0] p_with_data; // input
   bit p_allow_join; // input
@@ -622,6 +626,10 @@ class i3c_receive_event_cmd extends i3c_service_item;
     p_allowed=src.p_allowed;
     p_with_data=src.p_with_data;
     p_allow_join=src.p_allow_join;
+    p_mode0=src.p_mode0;
+    p_timing_frequency=src.p_timing_frequency;
+    p_mdb_stall=src.p_mdb_stall;
+    p_timestamp=src.p_timestamp;
     p_max_bytes=src.p_max_bytes;
     p_budget=src.p_budget;
     p_header=src.p_header;
@@ -634,6 +642,15 @@ class i3c_receive_event_cmd extends i3c_service_item;
     if(p_allowed!==other.p_allowed) return 0;
     if(p_with_data!==other.p_with_data) return 0;
     if(p_allow_join!==other.p_allow_join) return 0;
+    if(p_mode0!=other.p_mode0 || p_mdb_stall!=other.p_mdb_stall ||
+       p_timestamp.present!=other.p_timestamp.present || p_timestamp.valid!=other.p_timestamp.valid ||
+       p_timestamp.overflow!=other.p_timestamp.overflow ||
+       p_timestamp.used_nominal_frequency!=other.p_timestamp.used_nominal_frequency ||
+       p_timestamp.tc1!==other.p_timestamp.tc1 || p_timestamp.tc2!==other.p_timestamp.tc2 ||
+       p_timestamp.event_ns!=other.p_timestamp.event_ns ||
+       p_timing_frequency.num()!=other.p_timing_frequency.num()) return 0;
+    foreach(p_timing_frequency[a])
+      if(!other.p_timing_frequency.exists(a) || p_timing_frequency[a]!=other.p_timing_frequency[a]) return 0;
     if(p_max_bytes!==other.p_max_bytes) return 0;
     if(p_budget!==other.p_budget) return 0;
     if(p_header!==other.p_header) return 0;
@@ -642,6 +659,12 @@ class i3c_receive_event_cmd extends i3c_service_item;
     return super.do_compare(rhs,comparer);
   endfunction
   virtual task execute(virtual i3c_if bus);
+    i3c_topology_pkg::mode0_ibi_capture capture;
+    p_timestamp='{default:0};
+    if(p_mode0) begin
+      capture=new();
+      capture.mdb_stall=p_mdb_stall;
+    end
     bus.receive_event(p_allowed,
       p_with_data,
       p_allow_join,
@@ -649,7 +672,13 @@ class i3c_receive_event_cmd extends i3c_service_item;
       p_budget,
       p_header,
       p_payload,
-      p_status);
+      p_status,'0,capture);
+    if(p_mode0 && (p_status inside {0,4}) && p_header[0]===1'b1) begin
+      logic [7:0] frequency;
+      frequency='x;
+      if(p_timing_frequency.exists(p_header[7:1])) frequency=p_timing_frequency[p_header[7:1]];
+      p_timestamp=i3c_topology_pkg::decode_mode0_timestamp(p_payload,capture.ack_ns,capture.mdb_t_ns,frequency);
+    end
     status=p_status;
   endtask
 endclass

@@ -80,10 +80,13 @@ endfunction
   bit target_reset_enable,whole_target_reset_supported=1;
   bit timing_control_enable,timing_mode0_enabled,timing_counter_overflow;
   octet_t timing_frequency,timing_inaccuracy;
+  int unsigned timing_mode_epoch;
+  bit timing_count_calibration=1;
+  real timing_actual_hz=0.0; // Zero selects the GETXTIME nominal frequency.
 
   function automatic void apply_exchange_timing(input logic [7:0] subcommand);
+    if(subcommand===TIMING_EXIT) timing_mode_epoch++;
     timing_mode0_enabled=subcommand===TIMING_MODE0;
-    timing_counter_overflow=0;
   endfunction
 
   function automatic packet timing_response();
@@ -236,7 +239,9 @@ endfunction
     max_ibi_length=reset_mibi;
   endfunction
   typedef struct {
-    bit hot,role_request;
+    bit hot,role_request,timed;
+    int unsigned timing_epoch;
+    realtime event_ns;
     byte unsigned payload[$];
     int unsigned retries,attempts;
   } event_request_t;
@@ -1058,14 +1063,33 @@ endfunction
                                      input int unsigned retries=0);
     event_request_t e;
     if((hot && payload.size()) || hot==assigned) return 0;
-    e.hot=hot; e.role_request=0; e.payload=payload; e.retries=retries; e.attempts=0;
+    e.hot=hot; e.role_request=0; e.timed=0; e.payload=payload; e.retries=retries; e.attempts=0;
     event_queue.push_back(e); return 1;
+  endfunction
+
+  function automatic bit mode0_ibi_available();
+    return timing_control_enable && timing_mode0_enabled && bcr[2] &&
+           (!length_limits_enable || !max_ibi_length || max_ibi_length>=4);
+  endfunction
+
+  function automatic bit queue_mode0_ibi(input bit [4:0] event_code,
+      input byte unsigned application_data[$],input int unsigned retries=0);
+    event_request_t e;
+    if(rst_n!==1 || !assigned || !legal_da(dynamic_addr) || !mode0_ibi_available()) return 0;
+    e.hot=0; e.role_request=0; e.timed=1; e.retries=retries; e.attempts=0;
+    e.event_ns=$realtime;
+    e.timing_epoch=timing_mode_epoch;
+    e.payload.push_back({3'b100,event_code});
+    repeat(3) e.payload.push_back(0);
+    foreach(application_data[i]) e.payload.push_back(application_data[i]);
+    event_queue.push_back(e);
+    return 1;
   endfunction
 
   function automatic bit queue_role_request(input int unsigned retries=0);
     event_request_t e;
     if(!assigned || !controller_capable() || !legal_da(dynamic_addr)) return 0;
-    e.hot=0; e.role_request=1; e.retries=retries; e.attempts=0;
+    e.hot=0; e.role_request=1; e.timed=0; e.retries=retries; e.attempts=0;
     event_queue.push_back(e); return 1;
   endfunction
 
@@ -1081,7 +1105,9 @@ endfunction
     stable=0;
     forever begin
       @(posedge clk);
-      while(event_queue.size() && event_queue[0].hot==assigned)
+      while(event_queue.size() && (event_queue[0].hot==assigned ||
+            (event_queue[0].timed && (!mode0_ibi_available() ||
+             event_queue[0].timing_epoch!=timing_mode_epoch))))
         void'(event_queue.pop_front());
       if(!event_queue.size() || event_busy || scl!==1 || sda!==1 ||
          !event_is_enabled(event_queue[0])) begin
@@ -1097,6 +1123,7 @@ endfunction
     event_request_t e;
     bit [7:0] h;
     bit lost,ack;
+    real tick_rate,tc1;
     e=event_queue[0]; e.attempts++;
     h=e.hot?8'h04:{dynamic_addr,!e.role_request};
     notice=new(); notice.address=h[7:1]; notice.meta={24'h800000,h};
@@ -1117,6 +1144,10 @@ endfunction
       else begin
         int unsigned payload_count;
         accepted_events++;
+        if(e.timed) begin
+          tick_rate=timing_actual_hz>0.0 ? timing_actual_hz : timing_frequency_hz(timing_frequency);
+          tc1=($realtime-e.event_ns)*tick_rate/1.0e9;
+        end
         payload_count=e.payload.size();
         if(length_limits_enable && !e.hot && bcr[2] && max_ibi_length && max_ibi_length<payload_count)
           payload_count=max_ibi_length;
@@ -1129,7 +1160,25 @@ endfunction
           end
           notice.data.push_back(e.payload[i]); notice.count++;
           sda_out=0; sda_oe=last;
-          @(posedge scl); @(negedge scl);
+          @(posedge scl);
+          if(e.timed && i==0) begin
+            real tc2;
+            int unsigned first_count,calibration_count;
+            tc2=timing_count_calibration ? $floor(($realtime-e.event_ns)*tick_rate/1.0e9)-$floor(tc1) : 0.0;
+            if(tc1>=65536.0 || tc2>=256.0 ||
+               (tc1>=65535.0 && tc2>=255.0)) begin
+              timing_counter_overflow=1;
+              first_count=65535;
+              calibration_count=255;
+            end else begin
+              first_count=int'($floor(tc1));
+              calibration_count=int'(tc2);
+            end
+            e.payload[1]=first_count[7:0];
+            e.payload[2]=first_count[15:8];
+            e.payload[3]=calibration_count[7:0];
+          end
+          @(negedge scl);
           if(!last && sda!==1) begin notice.code=4; break; end
           sda_oe=0;
         end
@@ -1189,7 +1238,7 @@ endfunction
       event_queue.delete();
       register_pointer=0;
       reset_length_limits();
-      active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT);
+      active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT); timing_counter_overflow=0;
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
@@ -1221,7 +1270,7 @@ endfunction
        !(reset_mwl inside {[mwl_min:mwl_max]}) || !(reset_mrl inside {[mrl_min:mrl_max]})))
       $fatal(1,"Invalid I3C transfer length limits");
     running=1;
-    active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT);
+    active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT); timing_counter_overflow=0;
     reset_length_limits();
     ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
     role_request_enabled=reset_role_request_enabled;
@@ -1261,7 +1310,7 @@ endfunction
       hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
-      active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT);
+      active_bus_contexts='0; apply_exchange_timing(TIMING_EXIT); timing_counter_overflow=0;
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       register_pointer=0;

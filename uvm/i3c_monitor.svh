@@ -2,6 +2,7 @@
 // New object per observation. No dependency on the driver or sequence item.
 class i3c_transfer extends uvm_sequence_item;
   time started,finished;
+  realtime sdr_ack_ns,sdr_first_t_ns;
   bit aborted_by_reset,malformed;
   longint unsigned start_cycle;
   logic [31:0] words[$];
@@ -102,6 +103,17 @@ class i3c_transfer extends uvm_sequence_item;
     return 1;
   endfunction
 
+  // Use after the caller identifies an SDR read observation as a Mode 0 IBI.
+  function i3c_topology_pkg::mode0_timestamp_t get_mode0_ibi_timestamp(
+      input logic [7:0] nominal_frequency='x);
+    logic [7:0] payload[$];
+    if(hdr || aborted_by_reset || malformed || restarted || read_en!==1 || header_ack!==1 ||
+       !$isunknown(observed_ccc) || words.size()<4 || ninth.size()<4 ||
+       ninth[0]!==1 || ninth[1]!==1 || ninth[2]!==1) return '{default:0};
+    for(int i=0;i<4;i++) payload.push_back(words[i][7:0]);
+    return i3c_topology_pkg::decode_mode0_timestamp(payload,sdr_ack_ns,sdr_first_t_ns,nominal_frequency);
+  endfunction
+
   function bit get_timing_information(output logic [31:0] timing_bytes);
     timing_bytes='x;
     if((hdr && !hdr_bt) || aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||
@@ -146,6 +158,7 @@ class i3c_transfer extends uvm_sequence_item;
     super.do_copy(rhs);
     started=source.started;
     finished=source.finished;
+    sdr_ack_ns=source.sdr_ack_ns; sdr_first_t_ns=source.sdr_first_t_ns;
     aborted_by_reset=source.aborted_by_reset;
     malformed=source.malformed;
     start_cycle=source.start_cycle;
@@ -872,6 +885,7 @@ class i3c_monitor extends uvm_monitor;
     if(!octets) begin
       if(shift!==8'hfd) in_daa=0;
       frame.header=shift; frame.read_en=shift[0]; frame.header_ack=!value;
+      frame.sdr_ack_ns=$realtime;
       frame.address=shift[7:1];
       frame.ten_bit=0;
       if(frame.ten_bit && shift[0] && prior_ten) frame.address=prior_address;
@@ -879,6 +893,7 @@ class i3c_monitor extends uvm_monitor;
       frame.address={frame.header[2:1],shift}; frame.header_ack&=!value;
     end else begin
       frame.words.push_back(shift); frame.ninth.push_back(value);
+      if(octets==1) frame.sdr_first_t_ns=$realtime;
       if(frame.header==8'hfc && octets==1 && frame.header_ack===1 &&
          shift===8'h07 && value===~^shift) in_daa=1;
       if(in_daa && frame.header==8'hfd && octets==1 && (^shift)!==1) begin
