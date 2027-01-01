@@ -10,6 +10,16 @@ package i3c_topology_pkg;
   typedef bit [6:0] address_t;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
+  typedef struct {
+    logic [6:0] source;
+    logic [7:0] mdb;
+    logic [7:0] context_bytes[$];
+    bit context_truncated;
+  } pending_read_notice_t;
+
+  function automatic bit is_pending_read_mdb(input logic [7:0] mdb);
+    return !$isunknown(mdb) && mdb[7:5]===3'b101;
+  endfunction
   localparam octet_t GETSTATUS=8'h90, GETMXDS=8'h94, GETCAPS=8'h95, ROLE_SELECTOR=8'h91;
   localparam octet_t SETBRGTGT=8'h93, SETROUTE=8'h96;
   localparam octet_t VTCAPS=8'h93, VIRTUAL_DETECT=8'h04, VIRTUAL_INDICATION=8'h84;

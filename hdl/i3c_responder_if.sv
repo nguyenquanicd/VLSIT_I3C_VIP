@@ -306,13 +306,22 @@ endfunction
     max_ibi_length=reset_mibi;
   endfunction
   typedef struct {
-    bit hot,role_request,timed;
+    bit hot,role_request,timed,pending_read;
     int unsigned timing_epoch;
     realtime event_ns;
     byte unsigned payload[$];
+    byte unsigned read_bytes[$];
     int unsigned retries,attempts;
   } event_request_t;
   event_request_t event_queue[$];
+  bit pending_read_support,pending_read_notifications_enabled,pending_read_active;
+  octet_t pending_read_mdb;
+  byte unsigned pending_read_data[$];
+
+  function automatic void clear_pending_read();
+    pending_read_active=0;
+    pending_read_data.delete();
+  endfunction
   bit [6:0] dynamic_addr;
   bit assigned,daa,direct_pending;
   bit group_getcaps_format1;
@@ -810,8 +819,10 @@ endfunction
           response.data.push_back({4'b0,hdr_bt_enable,2'b0,enable_hdr});
           response.data.push_back({2'b00,advertised_groups,4'h2});
           if(status_selector || capability_selector || bridge_enable || routing_enable || test_pattern_enable ||
+             (pending_read_support && bcr[2]) ||
              hdr_bt_crc32_enable || hdr_bt_ccc_enable || mlane_enabled)
-            response.data.push_back({2'b0,hdr_bt_enable && hdr_bt_crc32_enable,
+            response.data.push_back({1'b0,pending_read_support && bcr[2],
+                                     hdr_bt_enable && hdr_bt_crc32_enable,
                                      status_selector,
                                      capability_selector || bridge_enable || routing_enable || test_pattern_enable,
                                      2'b0,mlane_enabled});
@@ -964,6 +975,8 @@ endfunction
            !(direct_pending && directed_activity_ccc(ccc) && h[0]) &&
            !(direct_pending && ccc==SETBRGTGT && (!bridge_enable || h[0])) &&
            !(direct_pending && ccc==SETROUTE && (!routing_enable || h[0])) &&
+           !(h[0] && !direct_pending && pending_read_active && length_limits_enable &&
+             pending_read_data.size()>max_read_length) &&
            !(direct_pending && (bridge_enable || routing_enable) && ccc inside {8'h9b,8'h9c}) &&
            !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready ||
              role_stale || role_delayed() || !controller_pass_back_ready())) &&
@@ -1054,6 +1067,12 @@ endfunction
               r=route_read_results[route_id].pop_front();
               if(!route_read_results[route_id].size()) route_read_results.delete(route_id);
               q.side[1]=r.id;
+            end else if(private_sdr && h[7:1]==dynamic_addr && pending_read_active) begin
+              r=new();
+              foreach(pending_read_data[i]) r.data.push_back(32'(pending_read_data[i]));
+              q.side.push_back(32'(pending_read_mdb));
+              private_regs=0;
+              clear_pending_read();
             end else if(private_regs) begin
               r=new();
               for(int i=0;i<read_bytes;i++)
@@ -1066,7 +1085,7 @@ endfunction
                        role_ccc(q.meta[7:0])) begin
               r=read_target_information(q.meta[7:0],handoff_selector);
             end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable() ||
-                                                 hdr_bt_enable || virtual_manager)) begin
+                       hdr_bt_enable || virtual_manager || pending_read_support)) begin
               r=read_target_information(GETCAPS);
             end else if(q.meta==GETMXDS && (controller_capable() || bcr[0])) begin
               r=read_target_information(GETMXDS);
@@ -1176,6 +1195,9 @@ endfunction
               if(v==8'h06) begin
                 assigned=0; daa=0; group_addresses='0; hdr_bt_group_formats.delete();
                 daa_pid_valid=0;
+                clear_pending_read();
+                for(int i=event_queue.size()-1;i>=0;i--)
+                  if(event_queue[i].pending_read) event_queue.delete(i);
                 clear_bridge_targets();
                 clear_routes();
               end
@@ -1358,8 +1380,27 @@ endfunction
                                      input int unsigned retries=0);
     event_request_t e;
     if((hot && payload.size()) || hot==assigned) return 0;
-    e.hot=hot; e.role_request=0; e.timed=0; e.payload=payload; e.retries=retries; e.attempts=0;
+    e.hot=hot; e.role_request=0; e.timed=0; e.pending_read=0;
+    e.payload=payload; e.retries=retries; e.attempts=0;
     event_queue.push_back(e); return 1;
+  endfunction
+
+  function automatic bit queue_pending_read(input logic [7:0] mdb,
+      input byte unsigned context_bytes[$],data[$],input int unsigned retries=0);
+    event_request_t e;
+    if(rst_n!==1 || !assigned || !legal_da(dynamic_addr) || !bcr[2] ||
+       !pending_read_support || !pending_read_notifications_enabled || pending_read_active ||
+       !is_pending_read_mdb(mdb) || !data.size() ||
+       (length_limits_enable && (data.size()>max_read_length ||
+                                 (max_ibi_length && context_bytes.size()+1>max_ibi_length)))) return 0;
+    foreach(event_queue[i]) if(event_queue[i].pending_read) return 0;
+    e.hot=0; e.role_request=0; e.timed=0; e.pending_read=1;
+    e.payload=context_bytes;
+    e.payload.push_front(mdb);
+    e.read_bytes=data;
+    e.retries=retries; e.attempts=0;
+    event_queue.push_back(e);
+    return 1;
   endfunction
 
   function automatic bit mode0_ibi_available();
@@ -1371,7 +1412,7 @@ endfunction
       input byte unsigned application_data[$],input int unsigned retries=0);
     event_request_t e;
     if(rst_n!==1 || !assigned || !legal_da(dynamic_addr) || !mode0_ibi_available()) return 0;
-    e.hot=0; e.role_request=0; e.timed=1; e.retries=retries; e.attempts=0;
+    e.hot=0; e.role_request=0; e.timed=1; e.pending_read=0; e.retries=retries; e.attempts=0;
     e.event_ns=$realtime;
     e.timing_epoch=timing_mode_epoch;
     e.payload.push_back({3'b100,event_code});
@@ -1384,7 +1425,7 @@ endfunction
   function automatic bit queue_role_request(input int unsigned retries=0);
     event_request_t e;
     if(!assigned || !controller_capable() || !legal_da(dynamic_addr)) return 0;
-    e.hot=0; e.role_request=1; e.timed=0; e.retries=retries; e.attempts=0;
+    e.hot=0; e.role_request=1; e.timed=0; e.pending_read=0; e.retries=retries; e.attempts=0;
     event_queue.push_back(e); return 1;
   endfunction
 
@@ -1401,6 +1442,7 @@ endfunction
     forever begin
       @(posedge clk);
       while(event_queue.size() && (event_queue[0].hot==assigned ||
+            (event_queue[0].pending_read && !pending_read_notifications_enabled) ||
             (event_queue[0].timed && (!mode0_ibi_available() ||
              event_queue[0].timing_epoch!=timing_mode_epoch))))
         void'(event_queue.pop_front());
@@ -1422,6 +1464,7 @@ endfunction
     e=event_queue[0]; e.attempts++;
     h=e.hot?8'h04:{dynamic_addr,!e.role_request};
     notice=new(); notice.address=h[7:1]; notice.meta={24'h800000,h};
+    notice.code=0; notice.count=0;
     notice.id=e.attempts; notice.write=e.hot || e.role_request;
     // Sample all contenders on the same reference edge before asserting SDA.
     #1ps;
@@ -1456,6 +1499,11 @@ endfunction
           notice.data.push_back(e.payload[i]); notice.count++;
           sda_out=0; sda_oe=last;
           @(posedge scl);
+          if(e.pending_read && i==0) begin
+            pending_read_active=1;
+            pending_read_mdb=e.payload[0];
+            pending_read_data=e.read_bytes;
+          end
           if(e.timed && i==0) begin
             real tc2;
             int unsigned first_count,calibration_count;
@@ -1532,6 +1580,8 @@ endfunction
       daa=0; ccc=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
       status_protocol_error=0;
       event_queue.delete();
+      clear_pending_read();
+      pending_read_notifications_enabled=0;
       register_pointer=0;
       reset_length_limits();
       vendor_test_active=0;
@@ -1610,6 +1660,8 @@ endfunction
       role_stale=0; role_waiting_groups=0; role_processing_until=0; apply_activity_hint(0);
       activity_nacks=0;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
+      clear_pending_read();
+      pending_read_notifications_enabled=0;
       clear_bridge_targets();
       clear_routes();
       hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();

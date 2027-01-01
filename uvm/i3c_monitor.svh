@@ -193,6 +193,23 @@ class i3c_transfer extends uvm_sequence_item;
     return i3c_topology_pkg::decode_mode0_timestamp(payload,sdr_ack_ns,sdr_first_t_ns,nominal_frequency);
   endfunction
 
+  // Use after identifying a target-initiated SDR IBI.
+  function bit get_pending_read_notice(output i3c_topology_pkg::pending_read_notice_t notice);
+    notice.source='x; notice.mdb='x; notice.context_bytes.delete(); notice.context_truncated=0;
+    if(hdr || hdr_bt || aborted_by_reset || malformed || restarted || read_en!==1 ||
+       header_ack!==1 || !$isunknown(observed_ccc) || $isunknown(header) ||
+       !i3c_topology_pkg::valid_dynamic(header[7:1]) || !words.size() ||
+       ninth.size()!=words.size() ||
+       !i3c_topology_pkg::is_pending_read_mdb(words[0][7:0])) return 0;
+    foreach(words[i]) if($isunknown({words[i][7:0],ninth[i]}) ||
+                        (i+1<words.size() && ninth[i]!==1)) return 0;
+    notice.source=header[7:1];
+    notice.mdb=words[0][7:0];
+    for(int i=1;i<words.size();i++) notice.context_bytes.push_back(words[i][7:0]);
+    notice.context_truncated=ninth[ninth.size()-1]===1;
+    return 1;
+  endfunction
+
   function bit get_timing_information(output logic [31:0] timing_bytes);
     timing_bytes='x;
     if((hdr && !hdr_bt) || aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||

@@ -678,6 +678,26 @@ task automatic receive_event(input bit [127:0] allowed,with_data,input bit allow
   if(!done) begin idle(); status=rst_n===1?3:6; end
 endtask
 
+task automatic receive_pending_read(input bit [127:0] allowed,
+    input int unsigned max_ibi_bytes,budget,output pending_read_notice_t notice,
+    output int unsigned status);
+  logic [7:0] header,payload[$];
+  notice.source='x;
+  notice.mdb='x;
+  notice.context_bytes.delete();
+  notice.context_truncated=0;
+  status=1;
+  if(rst_n!==1 || !max_ibi_bytes || !budget || !allowed) return;
+  receive_event(allowed,allowed,0,max_ibi_bytes,budget,header,payload,status);
+  if(!(status inside {0,4,5}) || !payload.size() || $isunknown(header)) return;
+  if(status==5 && !is_pending_read_mdb(payload[0])) return;
+  notice.source=header[7:1];
+  notice.mdb=payload[0];
+  notice.context_truncated=status!=0;
+  for(int i=1;i<payload.size();i++) notice.context_bytes.push_back(payload[i]);
+  if(status!=5) status=is_pending_read_mdb(notice.mdb)?0:8;
+endtask
+
 // A valid STOP commits the protocol offer. A repeated broadcast header cancels it.
 task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_offer,
     input int unsigned budget,output logic [7:0] response,output int unsigned status,
@@ -1082,7 +1102,8 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
     input int unsigned max_bytes,attempts,budget,
     output logic [7:0] incoming[$],event_headers[$],event_bytes[$],
     output int unsigned event_lengths[$],event_codes[$],loss_bits[$],
-    output int unsigned transferred,status,elapsed,input bit classify_target_nack=0);
+    output int unsigned transferred,status,elapsed,input bit classify_target_nack=0,
+    input bit report_read_limit=0);
   bit done;
   elapsed=0; pointer_sent=0;
   incoming.delete(); event_headers.delete(); event_bytes.delete();
@@ -1145,6 +1166,7 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
               tick(); scl=1; tick(); more_data=sda_in;
               incoming.push_back(value); transferred++;
               if($isunknown({value,more_data})) status=5;
+              else if(report_read_limit && transferred==read_count && more_data===1) status=4;
               if(more_data!==1 || transferred==read_count || status) begin
                 sda_out=0; sda_oe=1; tick(); scl=0; break;
               end
@@ -1167,6 +1189,18 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
     disable fork;
   end join
   if(!done) begin idle(); status=rst_n===1?3:6; end
+endtask
+
+task automatic fetch_pending_read_sdr(input pending_read_notice_t notice,
+    input int unsigned max_read_bytes,attempts,budget,
+    output logic [7:0] data[$],output int unsigned status);
+  logic [7:0] event_headers[$],event_bytes[$];
+  int unsigned event_lengths[$],event_codes[$],loss_bits[$],pointer_sent,transferred,elapsed;
+  data.delete(); status=1;
+  if(rst_n!==1 || $isunknown(notice.source) || !is_pending_read_mdb(notice.mdb)) return;
+  sdr_window(0,0,0,0,pointer_sent,notice.source,1,{},max_read_bytes,
+             '0,'0,0,0,attempts,budget,data,event_headers,event_bytes,event_lengths,
+             event_codes,loss_bits,transferred,status,elapsed,0,1);
 endtask
 
 task automatic arbitrated_sdr(input bit [6:0] dest,input bit rd,
