@@ -369,6 +369,8 @@ package i3c_hdr_bt_pkg;
       // A receiver taking over SDA[0] can override later parity-bearing bits.
       if(!terminated && (^control[7:2])!==1) return BT_FRAMING;
       if(terminated) begin
+        if(lanes<4 && control[bt_bit_index(lanes,2*lanes,BT_DATA_CONTROL)]!==1'b0)
+          return BT_FRAMING;
         crc=bt_crc_byte(header.crc32,crc,control);
         break;
       end

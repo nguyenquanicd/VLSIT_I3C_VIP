@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-task automatic drive_hdr_bt_edges(const ref bt_edges_t edges,output bt_samples_t samples);
+task automatic drive_hdr_bt_edges(const ref bt_edges_t edges,output bt_samples_t samples,
+    input bit data_control=0);
+  bit terminated;
   samples.delete();
   foreach(edges[i]) begin
     {hdr_bt_sda_out,sda_out}=edges[i].value;
     {hdr_bt_sda_oe,sda_oe}=edges[i].drive;
+    // After the High-Z slot, drive the next SDA0 bit low on single/dual lane.
+    if(data_control && terminated && i==2) sda_out=0;
     tick();
     samples.push_back({hdr_bt_sda_in,sda_in});
+    if(data_control && i==1) terminated=sda_in===1'b0;
     scl=!scl;
     // Sample before the edge, retain hold time, then release for the peer.
     #1ps;
@@ -190,7 +195,7 @@ task automatic transmit_hdr_bt_write(input bt_header_t header,input octet_t form
     edges.delete();
     control=bt_data_control(offset+count==payload.size(),0,count);
     bt_pack_byte(control,lanes,BT_DATA_CONTROL,0,edges);
-    drive_hdr_bt_edges(edges,samples); cursor=0;
+    drive_hdr_bt_edges(edges,samples,1); cursor=0;
     if(!bt_take_byte(samples,cursor,lanes,BT_DATA_CONTROL,control) ||
        $isunknown(control) || !control[0]) begin status=BT_FRAMING; return; end
     terminated=!control[1];

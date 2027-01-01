@@ -40,6 +40,7 @@ interface i3c_responder_if  (
   logic hdr_bt_scl_out,hdr_bt_scl_oe=0;
   time hdr_bt_half_period=10ns,hdr_bt_first_fall_delay=20ns;
   int unsigned hdr_bt_max_bytes=4096;
+  int unsigned hdr_bt_write_block_limit='1;
   bit capture_topology;
   topology advertised_topology=new();
 

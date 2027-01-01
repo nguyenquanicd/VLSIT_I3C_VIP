@@ -8,6 +8,14 @@ Pass an even number of payload bytes. An empty payload uses the Header followed 
 
 Use the resolved-pins adapter with a free-running reference clock and an exit hold of at least 32 ns. The single-write service submits one message. Use the chain service for multiple messages with controller-driven SCL.
 
+## Target-initiated write termination
+
+Set `hdr_bt_write_block_limit` on a responder to request early termination of private writes after it accepts that many complete Data Blocks. The limit is per message. Zero requests termination at the first Data Block's Transition_Control. The default leaves transfers unrestricted by this policy. A message that finishes within the limit uses its normal CRC path, and a Header-only message has no Data Block to terminate. The limit applies to private direct and group writes, while CCCs use their own command rules.
+
+The target samples Park1 and then drives SDA0 low for the termination slot. The transmitter skips that Data Block and sends a terminated CRC Block. On single and dual lanes, the transmitter drives the next SDA0 bit low and feeds the actual sampled Transition_Control into the CRC. Targets publish `BT_TERMINATED` with the CRC-verified prefix. The controller reports `BT_TERMINATED` when verification is observed and returns the number of payload bytes actually transferred. In a group write, one accepting target can terminate the transfer for the group. The passive monitor can recover the verified prefix and the termination flag. Subsequent HDR Restart messages can continue in the same session.
+
+[MIPI I3C Basic v1.2, Data Blocks and Transition_Control](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=325)
+
 ~~~systemverilog
 
   import i3c_hdr_bt_pkg::*;

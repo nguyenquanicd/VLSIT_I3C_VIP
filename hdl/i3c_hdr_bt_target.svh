@@ -153,6 +153,29 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
   end
 endtask
 
+task automatic sample_hdr_bt_write_control(input int lanes,input bit stop_here,
+    ref bt_samples_t samples,ref bit data_started,output bt_byte_t control);
+  int cursor;
+  bit drive_stop;
+  cursor=samples.size();
+  sample_hdr_bt_edge(samples);
+  // Let a concurrent Restart/Exit detector resolve an HDR boundary first.
+  #1ps;
+  data_started=1;
+  drive_stop=stop_here && samples[cursor][0]===1'b1;
+  if(drive_stop) begin
+    #(hdr_bt_response_delay);
+    sda_out=0; sda_oe=1;
+  end
+  sample_hdr_bt_edge(samples);
+  if(drive_stop) begin
+    #1ps;
+    sda_oe=0;
+  end
+  repeat(8/lanes-2) sample_hdr_bt_edge(samples);
+  void'(bt_take_byte(samples,cursor,lanes,BT_DATA_CONTROL,control));
+endtask
+
 task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
     ref bit data_started,output bt_bytes_t payload,output bt_status_t status,
     input int expected_bytes=-1,input logic [7:0] message_ccc='x);
@@ -160,20 +183,15 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   bt_edges_t verify_edges;
   bt_byte_t control,value;
   bit end_data,terminated;
-  int lanes,cursor;
+  int lanes;
   int unsigned delayed,valid_bytes;
   int logical_length;
   bit trim_write_pad;
-  lanes=bt_data_lanes(format); status=BT_TRUNCATED;
-  // On a header-only transfer, the Exit Pattern ends the enclosing worker.
-  sample_hdr_bt_edge(samples);
-  // The rising edge that validates Restart is not a Data Block edge.
-  #1ps;
-  data_started=1;
-  repeat(8/lanes-1) sample_hdr_bt_edge(samples);
-  cursor=0;
-  void'(bt_take_byte(samples,cursor,lanes,BT_DATA_CONTROL,control));
+  lanes=bt_data_lanes(format); status=BT_TRUNCATED; valid_bytes=0;
   forever begin
+    sample_hdr_bt_write_control(lanes,$isunknown(message_ccc) &&
+                                valid_bytes/32>=hdr_bt_write_block_limit,
+                                samples,data_started,control);
     if($isunknown(control) || !control[0]) begin status=BT_FRAMING; return; end
     end_data=control[2] || !control[1];
     if(control[1]) begin
@@ -183,7 +201,6 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
       repeat(32) sample_hdr_bt_byte(lanes,BT_DATA_BYTE,samples,value);
     end
     if(end_data) break;
-    sample_hdr_bt_byte(lanes,BT_DATA_CONTROL,samples,control);
   end
   repeat(5) sample_hdr_bt_byte(lanes,BT_DATA_BYTE,samples,value);
   // Evaluate the checksum before the verification slot is clocked.
@@ -239,8 +256,8 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   end
 endtask
 
-// Send target bits ahead of controller-driven SCL. During termination
-// or verification keep SDA[0] released for the rest of that control byte.
+// Send target bits ahead of SCL. After termination, drive the next SDA0 bit
+// low when present and leave later SDA0 slots to the receiver.
 task automatic send_hdr_bt_target_byte(input bt_byte_t value,input int lanes,
     input bt_byte_kind_t kind,input bit verify_phase,output bt_byte_t observed);
   bt_edges_t edges;
@@ -252,6 +269,7 @@ task automatic send_hdr_bt_target_byte(input bt_byte_t value,input int lanes,
     {hdr_bt_sda_out,sda_out}=edges[i].value;
     hdr_bt_sda_oe=edges[i].drive[3:1];
     sda_oe=edges[i].drive[0] && !(termination_seen && kind==BT_DATA_CONTROL);
+    if(termination_seen && i==2) begin sda_out=0; sda_oe=1; end
     if(hdr_bt_scl_oe) source_hdr_bt_edge(samples,hdr_bt_half_period);
     else sample_hdr_bt_edge(samples);
     if(kind==BT_DATA_CONTROL && i==1 && samples[i][0]===0) termination_seen=1;
