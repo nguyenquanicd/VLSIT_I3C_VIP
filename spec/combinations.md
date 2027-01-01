@@ -148,3 +148,7 @@ See [Group membership in HDR-BT](hdr_bt_groups.md). Runtime qualification remain
 ## HDR-BT target information queries
 
 See [HDR-BT target information queries](hdr_bt_queries.md). Runtime qualification remains NOT_RUN.
+
+## SDR bus context announcements
+
+See [SDR bus context announcements](bus_context.md). Runtime qualification remains NOT_RUN.

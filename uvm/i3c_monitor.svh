@@ -34,6 +34,19 @@ class i3c_transfer extends uvm_sequence_item;
   logic [6:0] assigned_group;
   logic [63:0] target_identity;
   logic [7:0] observed_ccc,observed_defining;
+  function bit get_bus_context(output logic [7:0] bus_context,
+                               output logic [7:0] context_data[$]);
+    bus_context='x;
+    context_data.delete();
+    if(hdr || aborted_by_reset || malformed || header!==8'hfc || header_ack!==1 ||
+       observed_ccc!==8'h0c || words.size()<2 || ninth.size()!=words.size()) return 0;
+    foreach(words[i])
+      if($isunknown(words[i][7:0]) || ninth[i]!==~^words[i][7:0]) return 0;
+    bus_context=words[1][7:0];
+    for(int i=2;i<words.size();i++) context_data.push_back(words[i][7:0]);
+    return 1;
+  endfunction
+
   function bit get_length_word(output logic [15:0] length,
       output logic [7:0] ibi_length,output bit has_ibi);
     length='x; ibi_length='x; has_ibi=0;
@@ -349,6 +362,9 @@ class i3c_monitor extends uvm_monitor;
          !item.ninth.size() || $isunknown(item.words[0][7:0]) ||
          item.ninth[0]!==~^item.words[0][7:0]) return;
       item.observed_ccc=item.words[0][7:0];
+      if(item.observed_ccc===8'h0c && item.words.size()<2) begin
+        item.malformed=1; item.reason="SETBUSCON context byte missing"; return;
+      end
       if(item.observed_ccc inside {i3c_topology_pkg::DEFTGTS,i3c_topology_pkg::DEFGRPA}) begin
         i3c_topology_pkg::payload_t bytes;
         bit accepted;

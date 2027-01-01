@@ -109,6 +109,18 @@ task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
   end
   stop_bus();
 endtask
+// Send one SDR bus context announcement. Call again to layer another context.
+task automatic set_bus_context(input logic [7:0] bus_context,
+                               input bit [7:0] context_data[$],output bit ack);
+  bit [7:0] payload[$];
+  ack=0;
+  // A version announcement from an I3C Basic controller must set bit 4.
+  if($isunknown(bus_context) || (bus_context[7:6]==0 && !bus_context[4])) return;
+  payload=context_data;
+  payload.push_front(bus_context);
+  ccc_write(8'h0c,7'h7e,payload,ack);
+endtask
+
 function automatic bit legal_da(input bit [6:0] a);
   return a>=8 && a<120 && !(a inside {7'h3e,7'h5e,7'h6e,7'h76});
 endfunction

@@ -197,3 +197,7 @@ See [Passive HDR-BT monitoring and group inventory](spec/hdr_bt_monitor.md). Run
 ## HDR-BT target information queries
 
 See [HDR-BT target information queries](spec/hdr_bt_queries.md). Runtime qualification remains NOT_RUN.
+
+## SDR bus context announcements
+
+See [SDR bus context announcements](spec/bus_context.md). Runtime qualification remains NOT_RUN.

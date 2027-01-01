@@ -156,6 +156,9 @@ endfunction
     reset_previous_scl=scl;
     reset_previous_sda=sda;
   end
+  bit [255:0] supported_bus_contexts='0;
+  bit [255:0] active_bus_contexts='0;
+
   bit [15:0] reset_mwl='1,reset_mrl='1,mwl_min=1,mrl_min=1,mwl_max='1,mrl_max='1;
   bit [7:0] reset_mibi=0;
   bit [15:0] max_write_length='1,max_read_length='1;
@@ -931,6 +934,12 @@ endfunction
         end
       end
       if(private_regs) finish_private(q);
+      if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]==8'h0c) begin
+        q.meta=8'h0c;
+        if(q.data.size()<2) q.code=2;
+        if(!q.code && supported_bus_contexts[q.data[1][7:0]])
+          active_bus_contexts[q.data[1][7:0]]=1;
+      end
       if(length_limits_enable && q.write && !enter_hdr) begin
         if(h==8'hfc && q.data.size() && q.data[0] inside {8'h09,8'h0a}) begin
           q.meta=q.data[0];
@@ -1136,6 +1145,7 @@ endfunction
       event_queue.delete();
       register_pointer=0;
       reset_length_limits();
+      active_bus_contexts='0;
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       staged_setting=0; active_setting=0; defining_byte=0; crc_on_abort=0;
@@ -1167,6 +1177,7 @@ endfunction
        !(reset_mwl inside {[mwl_min:mwl_max]}) || !(reset_mrl inside {[mrl_min:mrl_max]})))
       $fatal(1,"Invalid I3C transfer length limits");
     running=1;
+    active_bus_contexts='0;
     reset_length_limits();
     ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
     role_request_enabled=reset_role_request_enabled;
@@ -1206,6 +1217,7 @@ endfunction
       hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
+      active_bus_contexts='0;
       ibi_enabled=reset_ibi_enabled; join_enabled=reset_join_enabled;
       role_request_enabled=reset_role_request_enabled;
       register_pointer=0;
