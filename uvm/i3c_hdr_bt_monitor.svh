@@ -69,9 +69,10 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
     if(!$isunknown(opcode)) begin
       int logical_length;
       logical_length=bt_ccc_is_topology(opcode) ? bt_topology_length(opcode,bytes_q,1) :
+                     bt_ccc_has_endpoint_table(opcode) ? bt_endpoint_table_length(bytes_q,1) :
                      bt_ccc_logical_length(opcode,bytes_q.size(),selector);
       if(logical_length<0 ||
-         (bt_ccc_is_topology(opcode) && terminated) ||
+         ((bt_ccc_is_topology(opcode) || bt_ccc_has_endpoint_table(opcode)) && terminated) ||
          ((opcode inside {i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::RSTACT_DIRECT}) &&
           logical_length<bytes_q.size() &&
           bytes_q[bytes_q.size()-1]!==0)) return BT_FRAMING;
@@ -119,6 +120,9 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
     end else if(hdr_header.ccc_continue) begin
       opcode=direct_opcode; defining_byte=direct_defining;
       if($isunknown(opcode) ||
+         (bt_ccc_has_endpoint_table(opcode) &&
+          (hdr_header.read_en || hdr_header.command!==0 || defining_byte!==0 ||
+           hdr_header.address==7'h7e)) ||
          (opcode===i3c_topology_pkg::SETXTIME_DIRECT &&
           (hdr_header.read_en || hdr_header.command[31:8]!==0 ||
            !i3c_topology_pkg::valid_timing_subcommand(hdr_header.command[7:0]))) ||
@@ -137,7 +141,8 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
          (opcode===i3c_topology_pkg::SETXTIME_BCAST &&
           (hdr_header.command[31:24]!==0 || defining_byte!==0 ||
            !i3c_topology_pkg::valid_timing_subcommand(hdr_header.command[23:16]))) ||
-         ((opcode inside {8'h9b,i3c_topology_pkg::SETBUSCON} || bt_ccc_is_topology(opcode)) &&
+         ((opcode inside {8'h9b,i3c_topology_pkg::SETBUSCON} || bt_ccc_is_topology(opcode) ||
+           bt_ccc_has_endpoint_table(opcode)) &&
           !body.size())) status=BT_FRAMING;
       else begin
         bit terminated;

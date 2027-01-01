@@ -6,6 +6,10 @@ Pass defining_byte 91h to select PRECR, CRCAPS, or CRHDLY for a controller-capab
 
 For GETCAPS, defining byte 5Ah selects the four-byte [fixed test pattern](bus_test_modes.md#fixed-test-pattern) when the responder has enabled TESTPAT.
 
+## Virtual Target capabilities
+
+Send `GETCAPS` with defining byte `VTCAPS` (93h) to the dynamic address of an HDR-BT-capable Bridge or Routing Manager. The responder sends its VTCAP1 and VTCAP2 bytes as one protected wire pair. The monitor returns the decoded fields through `get_virtual_caps` after a complete, CRC-verified read. A zero second byte represents default VTCAP2 fields whether supplied by the peer or used to pad a single-byte response. Discover SDR-only private aliases through [SDR VTCAPS](virtual_caps.md).
+
 The wire transport sends complete byte pairs and includes the padding in its CRC. A one-byte GETBCR, GETDCR or CRHDLY response returns one logical byte in the result. GETMXDS returns two or five logical bytes. GETCAPS can expose a zero second CRCAPS byte when the sender emits one meaningful byte and a pad. CRCAP2 zero indicates that the optional flags are clear. Use get_status_word and get_handoff_preparation on passive transfer items to read verified responses.
 
 ~~~systemverilog

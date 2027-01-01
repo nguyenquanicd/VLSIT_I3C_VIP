@@ -20,6 +20,12 @@ The responder accepts SDR private transfers to registered nonzero addresses and 
 
 With `track_addresses` enabled, use `i3c_transfer.get_bridge_targets` on the passive addressed segment. It decodes a valid payload after checking the directed CCC context, header ACK and parity. A passive observation reports the wire request.
 
+## HDR-BT configuration
+
+For an HDR-BT-capable Bridge Manager, enable `hdr_bt_enable` and `hdr_bt_ccc_enable` with `bridge_enable`. Send opcode `SETBRGTGT` through `i3c_if.hdr_bt_ccc` to the manager's dynamic address. Supply one logical payload per endpoint in `ccc_payloads`, with the count first, followed by each encoded address and the two ID bytes. For the SDR example's target list, the corresponding payload bytes are `02 64 10 01 00 20 02`. The controller adds the final zero pad and covers it with CRC. Use the manager's configured endpoint format and supply other occupied addresses when known.
+
+The manager validates the entire payload before asserting the verification ACK, then installs the table at the end of the verified addressed frame. A bad CRC or malformed table leaves the old table available. The passive accessor returns the logical rows from a CRC-verified HDR-BT frame. Use SDR for private endpoint traffic in this profile.
+
 Runtime qualification remains NOT_RUN.
 
-[MIPI I3C Basic v1.2, Set Bridge Targets](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=135)
+[MIPI I3C Basic v1.2, Set Bridge Targets](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=135) · [CCCs permitted in HDR modes](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=240)

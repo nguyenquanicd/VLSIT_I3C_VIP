@@ -22,6 +22,14 @@ After processing the request on the downstream side, the application supplies th
 
 Reconfiguration, RSTDAA and resets that clear the address flush the route and result tables. The application supplies the downstream I3C transport and the encapsulation format used for commands, completions and notifications. The route configuration and upstream SDR request and response handling are part of this VIP.
 
-The passive monitor's `get_routes` method reads a correctly framed SETROUTE addressed segment when `track_addresses` is enabled. It reports the wire configuration request. Runtime qualification remains NOT_RUN.
+The passive monitor's `get_routes` method reads a correctly framed SETROUTE addressed segment when SDR address tracking is enabled. It reports the wire configuration request.
 
-[MIPI I3C Basic v1.2, Set Route](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=145) · [MIPI Routing Device application note](https://www.mipi.org/hubfs/I3C-Resources/MIPI-I3C-App-Note-Virtual-Devices-Targets-public-edition.pdf#page=47)
+## HDR-BT configuration
+
+Enable `hdr_bt_enable` and `hdr_bt_ccc_enable` with `routing_enable`, then use the manager's assigned dynamic address in `i3c_if.hdr_bt_ccc` with opcode `SETROUTE`. Supply the count and the encoded address, route ID and start count for each entry as one logical payload for that manager. The example above uses `02 66 01 FE 68 02 00`. The controller supplies the even-length wire pad when needed. Use the configured HDR-BT endpoint format and exclude conflicting addresses.
+
+The receiver checks the CRC, payload length, padding, route IDs and address conflicts before acknowledging verification and applying the table at frame end. Use the same `get_routes` accessor on a CRC-verified HDR-BT addressed segment. The new settings can then serve SDR private traffic, using the same per-route queues and initial counters as an SDR setup.
+
+Runtime qualification remains NOT_RUN.
+
+[MIPI I3C Basic v1.2, Set Route](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=145) · [CCCs permitted in HDR modes](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=240) · [MIPI Routing Device application note](https://www.mipi.org/hubfs/I3C-Resources/MIPI-I3C-App-Note-Virtual-Devices-Targets-public-edition.pdf#page=47)

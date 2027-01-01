@@ -40,7 +40,7 @@ package i3c_hdr_bt_pkg;
   function automatic bit bt_supports_ccc(input octet_t opcode);
     return opcode inside {[8'h00:8'h05], [8'h80:8'h85], DEFTGTS, DEFGRPA, SETBUSCON, [8'h09:8'h0a], [8'h89:8'h8c],
                           SETXTIME_BCAST,SETXTIME_DIRECT,GETXTIME,8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,
-                          GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT,RSTACT_DIRECT};
+                          GETSTATUS,GETMXDS,GETCAPS,SETBRGTGT,SETROUTE,MLANE_DIRECT,RSTACT_DIRECT};
   endfunction
 
   function automatic bit bt_has_context_length(input int unsigned wire_count,context_data_count,
@@ -54,6 +54,19 @@ package i3c_hdr_bt_pkg;
 
   function automatic bit bt_ccc_is_topology(input logic [7:0] opcode);
     return opcode===DEFTGTS || opcode===DEFGRPA;
+  endfunction
+
+  function automatic bit bt_ccc_has_endpoint_table(input logic [7:0] opcode);
+    return opcode===SETBRGTGT || opcode===SETROUTE;
+  endfunction
+
+  function automatic int bt_endpoint_table_length(const ref bt_bytes_t bytes_q,input bit on_wire);
+    int logical_length;
+    if(!bytes_q.size() || $isunknown(bytes_q[0])) return -1;
+    logical_length=1+3*int'(bytes_q[0]);
+    if(bytes_q.size()!=logical_length+(on_wire && logical_length%2!=0)) return -1;
+    if(on_wire && logical_length%2 && bytes_q[logical_length]!==0) return -1;
+    return logical_length;
   endfunction
 
   // The topology count defines the useful bytes, even when the last pair is padded.
@@ -93,7 +106,7 @@ package i3c_hdr_bt_pkg;
     if(opcode===MLANE_DIRECT)
       return !$isunknown(selector) && selector inside {ML_FORMATS,ML_HDR_BT,ML_GROUP_CAPS,ML_GROUP_REPORT};
     return selector===0 ||
-           (selector===TESTPAT && opcode===GETCAPS) ||
+           ((selector===TESTPAT || selector===VTCAPS) && opcode===GETCAPS) ||
            (selector===ROLE_SELECTOR && opcode inside {GETSTATUS,GETMXDS,GETCAPS});
   endfunction
 
@@ -108,7 +121,7 @@ package i3c_hdr_bt_pkg;
       end
       8'h8c,GETXTIME: return 4;
       GETMXDS: return selector===ROLE_SELECTOR?2:6;
-      GETCAPS: return selector===ROLE_SELECTOR?2:4;
+      GETCAPS: return (selector inside {ROLE_SELECTOR,VTCAPS})?2:4;
       default: return 2;
     endcase
   endfunction
@@ -142,7 +155,7 @@ package i3c_hdr_bt_pkg;
       end
       GETCAPS: begin
         if(selector===TESTPAT) return wire_count==4?4:-1;
-        if(selector===ROLE_SELECTOR) return wire_count==2?2:-1;
+        if(selector inside {ROLE_SELECTOR,VTCAPS}) return wire_count==2?2:-1;
         return (wire_count inside {2,4})?wire_count:-1;
       end
       default: return wire_count;

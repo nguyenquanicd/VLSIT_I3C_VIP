@@ -493,6 +493,7 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     selected_targets[endpoints[i].address]=1;
   end
   supplied_payload=bt_ccc_has_event_mask(opcode) || bt_ccc_is_topology(opcode) ||
+                   bt_ccc_has_endpoint_table(opcode) ||
                    opcode inside {8'h0a,8'h8a,8'h9b,SETBUSCON};
   if(supplied_payload) begin
     if(ccc_payloads.size()!=endpoints.size()) return;
@@ -503,6 +504,23 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
         if(!ccc_payloads[i].size() || !valid_basic_bus_context(ccc_payloads[i][0])) return;
       end else if(bt_ccc_is_topology(opcode)) begin
         if(bt_topology_length(opcode,ccc_payloads[i],0)<0) return;
+      end else if(bt_ccc_has_endpoint_table(opcode)) begin
+        logic [31:0] words[$];
+        bridge_targets_t bridges;
+        routing_entries_t routes;
+        if(bt_endpoint_table_length(ccc_payloads[i],0)<0) return;
+        for(int j=0;j<ccc_payloads[i].size();j++) words.push_back({24'b0,ccc_payloads[i][j]});
+        if(opcode==SETBRGTGT) begin
+          if(!decode_bridge_targets(endpoints[i].address,words,bridges)) return;
+          foreach(bridges[j])
+            if(bridges[j].dynamic_addr && (group_members.exists(bridges[j].dynamic_addr) ||
+                                         occupied_addresses[bridges[j].dynamic_addr])) return;
+        end else begin
+          if(!decode_routes(endpoints[i].address,words,routes)) return;
+          foreach(routes[j])
+            if(group_members.exists(routes[j].dynamic_addr) ||
+               occupied_addresses[routes[j].dynamic_addr]) return;
+        end
       end else if(opcode==8'h9b) begin
         address_t group_address;
         if(ccc_payloads[i].size()!=1 || $isunknown(ccc_payloads[i][0]) || ccc_payloads[i][0][0]) return;
@@ -517,7 +535,8 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   if(opcode[7]) foreach(endpoints[i]) begin
     if(!legal_da(endpoints[i].address) || !valid_hdr_bt_format(endpoints[i].format) ||
        endpoints[i].format[7:3]!=coding_format[7:3] ||
-       ((bt_ccc_is_read(opcode) || opcode inside {8'h9b,SETXTIME_DIRECT}) &&
+       ((bt_ccc_is_read(opcode) || bt_ccc_has_endpoint_table(opcode) ||
+         opcode inside {8'h9b,SETXTIME_DIRECT}) &&
         group_members.exists(endpoints[i].address))) return;
   end
   foreach(following[i])

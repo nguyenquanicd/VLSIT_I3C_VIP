@@ -319,14 +319,15 @@ endfunction
   int unsigned group_capacity=0;
   bit [127:0] group_addresses;
 
+  function automatic bit valid_bridge_update(input bridge_targets_t candidate);
+    foreach(candidate[i]) if(route_by_address.exists(candidate[i].dynamic_addr)) return 0;
+    return 1;
+  endfunction
+
   function automatic void apply_bridge_targets(input packet q);
     bridge_targets_t candidate;
     if(q.code) return;
-    if(!decode_bridge_targets(dynamic_addr,q.data,candidate)) begin
-      q.code=2;
-      return;
-    end
-    foreach(candidate[i]) if(route_by_address.exists(candidate[i].dynamic_addr)) begin
+    if(!decode_bridge_targets(dynamic_addr,q.data,candidate) || !valid_bridge_update(candidate)) begin
       q.code=2;
       return;
     end
@@ -336,21 +337,22 @@ endfunction
       bridge_endpoint_id[candidate[i].dynamic_addr]=candidate[i].endpoint_id;
   endfunction
 
-  function automatic void apply_routes(input packet q);
-    routing_entries_t candidate;
-    if(q.code) return;
-    if(!decode_routes(q.address[6:0],q.data,candidate)) begin
-      q.code=2;
-      return;
-    end
+  function automatic bit valid_route_update(input routing_entries_t candidate);
     foreach(candidate[i]) begin
       if(!supported_route_ids[candidate[i].route_id] ||
          candidate[i].dynamic_addr==static_addr ||
          (assigned && candidate[i].dynamic_addr==dynamic_addr) ||
-         bridge_endpoint_id.exists(candidate[i].dynamic_addr)) begin
-        q.code=2;
-        return;
-      end
+         bridge_endpoint_id.exists(candidate[i].dynamic_addr)) return 0;
+    end
+    return 1;
+  endfunction
+
+  function automatic void apply_routes(input packet q);
+    routing_entries_t candidate;
+    if(q.code) return;
+    if(!decode_routes(q.address[6:0],q.data,candidate) || !valid_route_update(candidate)) begin
+      q.code=2;
+      return;
     end
     clear_routes();
     configured_routes=candidate;
@@ -767,7 +769,9 @@ endfunction
     status_selector=controller_capable() && role_precr_enable;
     capability_selector=controller_capable() &&
                          (role_capabilities_enable || controller_pass_back_enabled());
-    if(command==GETCAPS && selector==TESTPAT) begin
+    if(command==GETCAPS && selector==VTCAPS) begin
+      if(routing_enable || bridge_enable) response=virtual_capabilities(routing_enable?3'd3:3'd1);
+    end else if(command==GETCAPS && selector==TESTPAT) begin
       if(test_pattern_enable)
         for(int i=3;i>=0;i--) response.data.push_back(FIXED_TEST_PATTERN[i*8+:8]);
     end else if(selector==ROLE_SELECTOR) begin

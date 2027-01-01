@@ -82,32 +82,45 @@ class i3c_transfer extends uvm_sequence_item;
 
   function bit get_bridge_targets(output i3c_topology_pkg::bridge_targets_t targets);
     targets.delete();
-    if(hdr || hdr_bt || aborted_by_reset || malformed || !restarted ||
+    if(aborted_by_reset || malformed || !restarted ||
        read_en!==0 || header_ack!==1 || group_addressed ||
-       observed_ccc!==i3c_topology_pkg::SETBRGTGT || ninth.size()!=words.size()) return 0;
-    foreach(words[i]) if(ninth[i]!==~^words[i][7:0]) return 0;
+       observed_ccc!==i3c_topology_pkg::SETBRGTGT) return 0;
+    if(hdr_bt) begin
+      if(hdr_bt_status!=BT_OK || terminated) return 0;
+    end else begin
+      if(hdr || ninth.size()!=words.size()) return 0;
+      foreach(words[i]) if(ninth[i]!==~^words[i][7:0]) return 0;
+    end
     return i3c_topology_pkg::decode_bridge_targets(header[7:1],words,targets);
   endfunction
 
   function bit get_routes(output i3c_topology_pkg::routing_entries_t routes);
     routes.delete();
-    if(hdr || hdr_bt || aborted_by_reset || malformed || !restarted ||
+    if(aborted_by_reset || malformed || !restarted ||
        read_en!==0 || header_ack!==1 || group_addressed ||
-       observed_ccc!==i3c_topology_pkg::SETROUTE || ninth.size()!=words.size()) return 0;
-    foreach(words[i]) if(ninth[i]!==~^words[i][7:0]) return 0;
+       observed_ccc!==i3c_topology_pkg::SETROUTE) return 0;
+    if(hdr_bt) begin
+      if(hdr_bt_status!=BT_OK || terminated) return 0;
+    end else begin
+      if(hdr || ninth.size()!=words.size()) return 0;
+      foreach(words[i]) if(ninth[i]!==~^words[i][7:0]) return 0;
+    end
     return i3c_topology_pkg::decode_routes(header[7:1],words,routes);
   endfunction
 
   function bit get_virtual_caps(output i3c_topology_pkg::virtual_caps_t caps);
     logic [7:0] bytes_q[$];
     caps='0;
-    if(hdr || hdr_bt || aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||
+    if(aborted_by_reset || malformed || read_en!==1 || header_ack!==1 ||
        group_addressed || observed_ccc!==i3c_topology_pkg::GETCAPS ||
-       observed_defining!==i3c_topology_pkg::VTCAPS || ninth.size()!=words.size()) return 0;
-    foreach(words[i]) begin
-      if(ninth[i]!==(i+1<words.size())) return 0;
-      bytes_q.push_back(words[i][7:0]);
+       observed_defining!==i3c_topology_pkg::VTCAPS) return 0;
+    if(hdr_bt) begin
+      if(hdr_bt_status!=BT_OK || terminated || words.size()!=2) return 0;
+    end else begin
+      if(hdr || ninth.size()!=words.size()) return 0;
+      foreach(words[i]) if(ninth[i]!==(i+1<words.size())) return 0;
     end
+    foreach(words[i]) bytes_q.push_back(words[i][7:0]);
     return i3c_topology_pkg::decode_virtual_caps(bytes_q,caps);
   endfunction
 

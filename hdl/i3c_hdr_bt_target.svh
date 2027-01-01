@@ -76,6 +76,8 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
              !header.target_clock && header.read_en==bt_ccc_is_read(direct_ccc) &&
              bt_query_selector_supported(direct_ccc,direct_selector) &&
              !(header.read_en && group_address) &&
+             (!(direct_ccc===SETBRGTGT) || (bridge_enable && !group_address)) &&
+             (!(direct_ccc===SETROUTE) || (routing_enable && !group_address)) &&
              (!(direct_ccc inside {[8'h89:8'h8c]}) || length_limits_enable) &&
              (!(direct_ccc inside {8'h9b,8'h9c}) || (!bridge_enable && !routing_enable && group_capacity!=0)) &&
              (direct_ccc!=8'h9b || (!group_address && $countones(group_addresses)<group_capacity));
@@ -173,6 +175,22 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   foreach(verify_edges[i]) preview.push_back(verify_edges[i].value);
   status=bt_decode_payload(header,format,preview,payload,terminated,delayed);
   logical_length=bt_ccc_logical_length(message_ccc,payload.size());
+  if(status==BT_OK && bt_ccc_has_endpoint_table(message_ccc)) begin
+    int table_length;
+    logic [31:0] words[$];
+    bridge_targets_t bridges;
+    routing_entries_t routes;
+    table_length=bt_endpoint_table_length(payload,1);
+    if(terminated || table_length<0) status=BT_FRAMING;
+    else begin
+      for(int i=0;i<table_length;i++) words.push_back({24'b0,payload[i]});
+      if(message_ccc==SETBRGTGT) begin
+        if(!decode_bridge_targets(header.address,words,bridges) || !valid_bridge_update(bridges))
+          status=BT_FRAMING;
+      end else if(!decode_routes(header.address,words,routes) || !valid_route_update(routes))
+        status=BT_FRAMING;
+    end
+  end
   if(message_ccc===8'h9b && (terminated || logical_length!=1 || !valid_group_assignment(payload[0])))
     status=BT_FRAMING;
   if(payload.size()>hdr_bt_max_bytes ||
@@ -362,15 +380,19 @@ task automatic receive_hdr_bt_message();
       if(!$isunknown(message_ccc)) notice.side.push_back(message_selector);
       if(!body_completed)
         status=(data_started || expected_bytes>0 || bt_ccc_is_topology(message_ccc) ||
+                bt_ccc_has_endpoint_table(message_ccc) ||
                 (message_ccc inside {8'h0a,8'h8a,SETBUSCON}))?BT_TRUNCATED:BT_OK;
       if(status==BT_OK || status==BT_TERMINATED) begin
         int logical_length;
         logical_length=bt_ccc_is_topology(message_ccc) ? bt_topology_length(message_ccc,bytes_q,1) :
+                       bt_ccc_has_endpoint_table(message_ccc) ? bt_endpoint_table_length(bytes_q,1) :
                        bt_ccc_logical_length(message_ccc,bytes_q.size(),message_selector);
         foreach(bytes_q[i]) if(i<logical_length) notice.data.push_back(bytes_q[i]);
       end
       notice.count=notice.data.size();
       notice.code=int'(status);
+      if(status==BT_OK && message_ccc==SETBRGTGT) apply_bridge_targets(notice);
+      if(status==BT_OK && message_ccc==SETROUTE) apply_routes(notice);
       if(status==BT_OK && message_ccc===GETXTIME) timing_counter_overflow=0;
       if(status==BT_OK && timing_control_enable && message_ccc inside {SETXTIME_BCAST,SETXTIME_DIRECT}) begin
         octet_t subcommand;
