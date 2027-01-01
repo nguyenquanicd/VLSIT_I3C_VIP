@@ -6,7 +6,7 @@ After taking over, the borrower remembers the former controller address from the
 
 The borrower then automatically prepares and offers the role to the remembered controller through GETACCCR and the shared-pin handoff. Keep the original controller's receive side armed with await_controller_role. The service can retry a configured number of times while the borrower still owns the bus. A successful return reports status 0. Status 14 indicates unusable return topology or ownership lost during the workload. Exhausted retries report the last preparation or handoff status. If CE3 regained the bus for the borrower and no further retries are configured, the caller can still inspect controller_role_active. Reset cancels the sequence and restores initial ownership.
 
-The workload chooses when it has finished and supplies any topology changes. Multi-lane group operation and automatic restoration of application-specific bus settings remain open.
+The workload chooses when it has finished and supplies any topology changes. With resolved HDR-BT lanes connected, it can use group transfers while it holds the Controller role. Managed pass-back uses [handoff lane preparation](handoff_lanes.md) to return dynamic and group formats to single-lane compatibility when the lender lacks Multi-Lane support. The workload still restores its own temporary application policy.
 
 ~~~systemverilog
 

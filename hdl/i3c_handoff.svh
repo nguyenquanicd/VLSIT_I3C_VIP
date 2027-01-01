@@ -144,6 +144,78 @@ task automatic handoff_controller_role(input bit [6:0] candidate,input int unsig
   role_transition=0;
 endtask
 
+// Keep group membership and reset only the negotiated lane configurations.
+task automatic inspect_handoff_lanes(input address_t target,input bit group_capable,
+    input group_list_t groups,output bit needs_reset,output int unsigned status);
+  octet_t format;
+  needs_reset=0;
+  read_hdr_bt_format(target,format,status);
+  if(status) return;
+  needs_reset=format!=0;
+  if(group_capable) begin
+    bit separate;
+    int unsigned assigned_count;
+    read_group_ml_capability(target,separate,assigned_count,status);
+    if(status || !separate) return;
+    begin
+      ml_group_formats_t configs;
+      int unsigned slots;
+      bit [127:0] expected,reported;
+      foreach(groups[i]) if(groups[i].members[target]) expected[groups[i].addr]=1;
+      read_group_ml_report(target,configs,slots,status);
+      if(status) return;
+      foreach(configs[i]) begin
+        reported[configs[i].addr]=1;
+        if(configs[i].format!=0) needs_reset=1;
+      end
+      if(reported!=expected || assigned_count!=$countones(expected)) status=16;
+    end
+  end
+endtask
+
+task automatic prepare_handoff_single_lane(input address_t candidate,
+    input device_list_t devices,input group_list_t groups,inout handoff_profile_t profile,
+    output int unsigned status);
+  bit [127:0] participants,group_capable;
+  topology_frames_t frames;
+  bit member_found,reset_needed;
+  status=1;
+  if(!build_topology_frames(devices,groups,0,frames)) return;
+  foreach(devices[i])
+    if(i && devices[i].dynamic_addr==candidate && devices[i].dcr!=8'hff &&
+       devices[i].bcr[7:6]==2'b01) member_found=1;
+  if(!member_found) return;
+  status=0;
+  foreach(devices[i]) begin
+    address_t target;
+    logic [7:0] caps[$];
+    bit target_needs_reset;
+    target=devices[i].dynamic_addr;
+    if(!i || !target || devices[i].dcr==8'hff || !devices[i].bcr[5]) continue;
+    ccc_read_bytes(GETCAPS,target,2,4,caps,status,0,0,1);
+    if(status) return;
+    if(caps.size()<3 || !caps[2][0]) continue;
+    if(!caps[0][3]) begin status=15; return; end
+    participants[target]=1;
+    group_capable[target]=|caps[1][5:4];
+    inspect_handoff_lanes(target,group_capable[target],groups,target_needs_reset,status);
+    if(status) return;
+    reset_needed|=target_needs_reset;
+  end
+  if(reset_needed) begin
+    reset_hdr_bt_lanes(1,7'h7e,status);
+    if(status) return;
+    profile.lane_reset_sent=1;
+    for(int i=0;i<128;i++) if(participants[i]) begin
+      bit still_multilane;
+      inspect_handoff_lanes(i[6:0],group_capable[i],groups,still_multilane,status);
+      if(status) return;
+      if(still_multilane) begin status=16; return; end
+    end
+  end
+  profile.single_lane_confirmed=1;
+endtask
+
 // Read capabilities from the bus and poll state only when advertised.
 task automatic prepare_controller_handoff(input bit [6:0] candidate,
     input device_list_t devices,input group_list_t groups,
@@ -201,6 +273,10 @@ task automatic prepare_controller_handoff(input bit [6:0] candidate,
   end
 
   status=0;
+  if(devices.size() && !(profile.capabilities_valid && profile.crcaps1[2])) begin
+    prepare_handoff_single_lane(candidate,devices,groups,profile,status);
+    if(status) return;
+  end
   if(!profile.capabilities2_valid || !(|profile.crcaps2[3:2])) return;
   for(int i=0;i<readiness_attempts;i++) begin
     ccc_read_bytes(GETSTATUS,candidate,2,2,bytes_q,status,1,ROLE_SELECTOR,1);

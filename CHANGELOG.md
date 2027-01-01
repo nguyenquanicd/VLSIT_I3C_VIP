@@ -225,3 +225,7 @@ See [I3C exchange timing commands in SDR and HDR-BT](spec/exchange_timing_cccs.m
 ## I3C Basic Mode 0 IBI timestamps
 
 See [Mode 0 IBI timestamps](spec/mode0_ibi.md). Runtime qualification remains NOT_RUN.
+
+## I3C Multi-Lane handoff preparation
+
+See [I3C Multi-Lane preparation for Controller handoff](spec/handoff_lanes.md). Runtime qualification remains NOT_RUN.

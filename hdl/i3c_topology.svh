@@ -79,6 +79,7 @@ package i3c_topology_pkg;
 
   typedef struct packed {
     bit capabilities_valid,capabilities2_valid,delay_valid,precr_valid;
+    bit single_lane_confirmed,lane_reset_sent;
     logic [7:0] crcaps1,crcaps2,crhdly;
     logic [15:0] precr;
   } handoff_profile_t;

@@ -612,7 +612,7 @@ endfunction
         GETMXDS: if(controller_capable() && role_delay_enable)
           response.data.push_back({5'b0,role_set_activity,role_activity_state});
         GETCAPS: if(capability_selector) begin
-          response.data.push_back({6'b0,role_caps1[1:0]});
+          response.data.push_back({5'b0,role_caps1[2:0]});
           if(role_capabilities_byte2 || controller_pass_back_enabled())
             response.data.push_back({4'b0,role_caps2[3:2],controller_pass_back_enabled(),role_caps2[0]});
         end
