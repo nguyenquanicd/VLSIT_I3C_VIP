@@ -744,27 +744,33 @@ endfunction
     sda_out=value; sda_oe=drive;
     @(scl); sample=sda; #1ps;
   endtask
-  // Optional byte store for private SDR and selected HDR-DDR commands.
+  // Optional byte store for private SDR and selected HDR commands.
   typedef longint unsigned reg_addr_t;
   typedef struct {
     reg_addr_t base;
     int unsigned words;
     bit little_endian,read_only;
   } hdr_window_t;
+  typedef struct {
+    reg_addr_t base;
+    int unsigned bytes;
+    bit read_only;
+  } hdr_bt_window_t;
   hdr_window_t hdr_windows[bit [6:0]];
+  hdr_bt_window_t hdr_bt_windows[bit [31:0]];
   logic [7:0] registers[reg_addr_t];
   logic [7:0] register_fill='0;
   bit register_mode,register_lsb_first,register_read_only;
   reg_addr_t register_capacity,register_pointer;
   int unsigned pointer_bytes,read_bytes;
-  longint unsigned register_reads,register_writes,rejected_writes;
+  longint unsigned register_reads=0,register_writes=0,rejected_writes=0;
 
   function automatic void configure_registers(input int unsigned width_bytes,
       input reg_addr_t capacity,input int unsigned max_read,
       input bit lsb_first=0);
     if(running || width_bytes<1 || width_bytes>4 || !capacity ||
        capacity>(64'd1<<(8*width_bytes)) || !max_read || max_read>65535 ||
-       hdr_windows.num()) $fatal(1,"Invalid I3C register configuration");
+       hdr_windows.num() || hdr_bt_windows.num()) $fatal(1,"Invalid I3C register configuration");
     register_mode=1; register_capacity=capacity; pointer_bytes=width_bytes;
     register_lsb_first=lsb_first; read_bytes=max_read; register_pointer=0;
   endfunction
@@ -776,6 +782,15 @@ endfunction
        base>=register_capacity || 2*words>register_capacity-base ||
        hdr_windows.exists(command)) $fatal(1,"Invalid I3C HDR window");
     hdr_windows[command]='{base,words,little_endian,read_only};
+  endfunction
+
+  function automatic void map_hdr_bt_window(input logic [31:0] command,
+      input reg_addr_t base,input int unsigned bytes,input bit read_only=0);
+    if(running || !register_mode || $isunknown({command,base,bytes}) || !bytes || bytes%2 ||
+       bytes>32'h7ffffffe || bytes>hdr_bt_max_bytes ||
+       base>=register_capacity || bytes>register_capacity-base ||
+       hdr_bt_windows.exists(command)) $fatal(1,"Invalid I3C HDR-BT window");
+    hdr_bt_windows[command]='{base,bytes,read_only};
   endfunction
 
   function automatic logic [7:0] reg_byte(input reg_addr_t addr);

@@ -1,4 +1,4 @@
-# Shared SDR and HDR-DDR register target
+# Shared SDR, HDR-DDR and HDR-BT register target
 
 Call configure_registers before serve(). Leave it uncalled to retain queued private replies. Connect a controller to the resolved bus. Complete dynamic address assignment or preload the assignment as below.
 
@@ -33,9 +33,17 @@ Enable HDR and call map_hdr_window with a seven-bit command, base byte address, 
 
 Mapped reads offer the configured number of words. Match fixed-length controller requests to the window size or use flow control for early termination. Commands always start at the window base and leave the SDR pointer unchanged. A rejected, oversized, interrupted or parity/CRC-failed write leaves the window unchanged. With write_ack enabled, protected writes can be rejected at the command preamble. Without write_ack, inspect the target observation for the local rejection.
 
+## HDR-BT byte windows
+
+Enable `hdr_bt_enable` and call `map_hdr_bt_window(command, base, bytes, read_only)` after `configure_registers`. Use the full 32-bit private command and a positive even byte count within the register capacity and `hdr_bt_max_bytes`. Bytes follow ascending register addresses. For example, `map_hdr_bt_window(32'h01000020, 16'h1200, 8)` maps the same bytes as the SDR pointer at `1200h` and the HDR-DDR window in the example. The HDR-BT controller uses its normal `hdr_bt_read`, `hdr_bt_write` or `hdr_bt_chain` API.
+
+A mapped read returns the current bytes from the window, limited by the active maximum read length. A matching Pending Read response takes precedence over the window. Use unmapped commands for queued HDR-BT replies. The window supports either SCL owner for reads when target clocking is enabled. The responder NACKs writes to read-only windows. It commits a write within bounds at HDR Restart or Exit after the CRC is verified. Oversized, terminated and interrupted writes leave the store intact. An acknowledged Header-only write leaves the store intact. With group addressing enabled, an accepting member applies the same rules to its own store.
+
+HDR-BT access leaves the SDR pointer unchanged. Committed writes are visible through SDR and overlapping HDR-DDR windows. Reads use the same register fill value as SDR. Dynamic-address changes and reset follow the shared storage rules below.
+
 ## Ownership and reset
 
-Mapped commands and private SDR reads bypass reply queues. Unmapped HDR commands and application-defined direct CCC reads retain the existing policy. Configure the target before starting traffic. Reassigning the dynamic address retains the byte store. Reset clears assignment and pointer, discards unfinished work and keeps committed bytes. register_reads and register_writes count transferred read bytes and committed write bytes. rejected_writes counts rejected segments at the storage update stage, excluding preamble NACKs.
+Mapped commands and private SDR reads bypass reply queues. Unmapped HDR commands and application-defined direct CCC reads retain the existing policy. Configure the target before starting traffic. Reassigning the dynamic address retains the byte store. Reset clears assignment and pointer, discards unfinished work and keeps committed bytes. register_reads and register_writes count transferred read bytes and committed write bytes. rejected_writes counts rejected segments at the storage update stage, excluding header or preamble NACKs.
 
 These are application stimulus policies. Runtime qualification remains NOT_RUN.
 
