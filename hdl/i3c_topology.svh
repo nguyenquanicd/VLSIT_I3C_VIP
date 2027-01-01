@@ -11,7 +11,7 @@ package i3c_topology_pkg;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
   localparam octet_t GETSTATUS=8'h90, GETMXDS=8'h94, GETCAPS=8'h95, ROLE_SELECTOR=8'h91;
-  localparam octet_t SETBRGTGT=8'h93;
+  localparam octet_t SETBRGTGT=8'h93, SETROUTE=8'h96;
   localparam octet_t RSTACT_DIRECT=8'h9a;
   localparam octet_t SETXTIME_BCAST=8'h28,SETXTIME_DIRECT=8'h98,GETXTIME=8'h99;
   localparam octet_t TIMING_MODE0=8'hdf,TIMING_EXIT=8'hff;
@@ -163,6 +163,43 @@ package i3c_topology_pkg;
     end
     if(!valid_bridge_targets(bridge,candidate)) return 0;
     targets=candidate;
+    return 1;
+  endfunction
+
+  typedef struct packed {
+    logic [6:0] dynamic_addr;
+    logic [7:0] route_id,start_count;
+  } routing_entry_t;
+  typedef routing_entry_t routing_entries_t[$];
+
+  function automatic bit valid_routes(input logic [6:0] manager,input routing_entries_t routes);
+    bit [127:0] addresses;
+    bit [255:0] ids;
+    if($isunknown(manager) || !valid_dynamic(manager) || routes.size()>255) return 0;
+    addresses='0; ids='0;
+    foreach(routes[i]) begin
+      if($isunknown(routes[i]) || !valid_dynamic(routes[i].dynamic_addr) ||
+         routes[i].dynamic_addr==manager || addresses[routes[i].dynamic_addr] ||
+         ids[routes[i].route_id]) return 0;
+      addresses[routes[i].dynamic_addr]=1;
+      ids[routes[i].route_id]=1;
+    end
+    return 1;
+  endfunction
+
+  function automatic bit decode_routes(input logic [6:0] manager,
+      input logic [31:0] words[$],output routing_entries_t routes);
+    routing_entries_t candidate;
+    routes.delete();
+    if(words.size()<1 || $isunknown(words[0]) || words[0]>255 ||
+       words.size()!=1+3*words[0]) return 0;
+    foreach(words[i]) if($isunknown(words[i]) || words[i]>255) return 0;
+    for(int i=1;i<words.size();i+=3) begin
+      if(words[i][0]) return 0;
+      candidate.push_back('{words[i][7:1],words[i+1][7:0],words[i+2][7:0]});
+    end
+    if(!valid_routes(manager,candidate)) return 0;
+    routes=candidate;
     return 1;
   endfunction
 

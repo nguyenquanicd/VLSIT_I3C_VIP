@@ -125,6 +125,23 @@ task automatic set_bridge_targets(input logic [6:0] bridge,input bridge_targets_
   status=ack?0:2;
 endtask
 
+task automatic set_routes(input logic [6:0] manager,input routing_entries_t routes,
+                          output int unsigned status);
+  payload_t bytes;
+  bit ack;
+  status=1;
+  if(rst_n!==1 || !valid_routes(manager,routes) || group_members.exists(manager)) return;
+  foreach(routes[i]) if(group_members.exists(routes[i].dynamic_addr)) return;
+  bytes.push_back(8'(routes.size()));
+  foreach(routes[i]) begin
+    bytes.push_back({routes[i].dynamic_addr,1'b0});
+    bytes.push_back(routes[i].route_id);
+    bytes.push_back(routes[i].start_count);
+  end
+  ccc_write(SETROUTE,manager,bytes,ack);
+  status=ack?0:2;
+endtask
+
 // Send one SDR bus context announcement. Call again to layer another context.
 task automatic set_bus_context(input logic [7:0] bus_context,
                                input bit [7:0] context_data[$],output bit ack);

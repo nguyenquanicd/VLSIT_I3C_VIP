@@ -87,6 +87,33 @@ class i3c_set_bridge_targets_cmd extends i3c_service_item;
 endclass
 typedef i3c_service_seq #(i3c_set_bridge_targets_cmd) i3c_set_bridge_targets_seq;
 
+class i3c_set_routes_cmd extends i3c_service_item;
+  `uvm_object_utils(i3c_set_routes_cmd)
+  logic [6:0] p_manager;
+  i3c_topology_pkg::routing_entries_t p_routes;
+
+  function new(string name="i3c_set_routes_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    i3c_set_routes_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_manager=src.p_manager;
+    p_routes=src.p_routes;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    i3c_set_routes_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    return p_manager===other.p_manager && p_routes===other.p_routes &&
+           super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual i3c_if bus);
+    bus.set_routes(p_manager,p_routes,status);
+  endtask
+endclass
+typedef i3c_service_seq #(i3c_set_routes_cmd) i3c_set_routes_seq;
+
 class i3c_assign_addresses_cmd extends i3c_service_item;
   `uvm_object_utils(i3c_assign_addresses_cmd)
   bit [6:0] p_addresses[$]; // input

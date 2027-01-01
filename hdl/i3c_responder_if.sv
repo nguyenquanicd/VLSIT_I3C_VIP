@@ -76,6 +76,13 @@ endfunction
   bit bridge_enable;
   bridge_targets_t bridge_targets;
   logic [15:0] bridge_endpoint_id[address_t];
+  bit routing_enable;
+  bit [255:0] supported_route_ids;
+  int unsigned route_result_depth=16,route_max_bytes=4096;
+  int unsigned route_revision=0;
+  routing_entries_t configured_routes;
+  octet_t route_by_address[address_t],route_counter[octet_t];
+  packet route_read_results[octet_t][$];
 
   function automatic void clear_bridge_targets();
     bridge_targets.delete();
@@ -85,6 +92,42 @@ endfunction
   function automatic bit snapshot_bridge_targets(output bridge_targets_t targets);
     targets=bridge_targets;
     return bridge_enable;
+  endfunction
+
+  function automatic bit allow_route(input logic [7:0] route_id);
+    if(running || $isunknown(route_id)) return 0;
+    supported_route_ids[route_id]=1;
+    return 1;
+  endfunction
+
+  function automatic void clear_routes();
+    configured_routes.delete();
+    route_by_address.delete();
+    route_counter.delete();
+    route_read_results.delete();
+    route_revision++;
+  endfunction
+
+  function automatic int unsigned snapshot_routes(output routing_entries_t routes);
+    routes=configured_routes;
+    return route_revision;
+  endfunction
+
+  function automatic bit queue_route_read_result(input logic [7:0] route_id,
+      input int unsigned revision,input logic [7:0] transaction_count,input logic [31:0] data[$]);
+    packet response;
+    if(rst_n!==1 || !routing_enable || revision!==route_revision ||
+       $isunknown({route_id,transaction_count}) || !route_counter.exists(route_id) ||
+       !data.size() || data.size()>route_max_bytes) return 0;
+    if(route_read_results.exists(route_id) &&
+       route_read_results[route_id].size()>=route_result_depth) return 0;
+    if(!route_result_depth) return 0;
+    foreach(data[i]) if($isunknown(data[i]) || data[i]>255) return 0;
+    response=new();
+    response.id=32'(transaction_count);
+    response.data=data;
+    route_read_results[route_id].push_back(response);
+    return 1;
   endfunction
 
   bit getstatus_enable,getstatus_format1,status_protocol_error;
@@ -274,10 +317,38 @@ endfunction
       q.code=2;
       return;
     end
+    foreach(candidate[i]) if(route_by_address.exists(candidate[i].dynamic_addr)) begin
+      q.code=2;
+      return;
+    end
     clear_bridge_targets();
     bridge_targets=candidate;
     foreach(candidate[i]) if(candidate[i].dynamic_addr!=0)
       bridge_endpoint_id[candidate[i].dynamic_addr]=candidate[i].endpoint_id;
+  endfunction
+
+  function automatic void apply_routes(input packet q);
+    routing_entries_t candidate;
+    if(q.code) return;
+    if(!decode_routes(q.address[6:0],q.data,candidate)) begin
+      q.code=2;
+      return;
+    end
+    foreach(candidate[i]) begin
+      if(!supported_route_ids[candidate[i].route_id] ||
+         candidate[i].dynamic_addr==static_addr ||
+         (assigned && candidate[i].dynamic_addr==dynamic_addr) ||
+         bridge_endpoint_id.exists(candidate[i].dynamic_addr)) begin
+        q.code=2;
+        return;
+      end
+    end
+    clear_routes();
+    configured_routes=candidate;
+    foreach(candidate[i]) begin
+      route_by_address[candidate[i].dynamic_addr]=candidate[i].route_id;
+      route_counter[candidate[i].route_id]=candidate[i].start_count;
+    end
   endfunction
   bit mlane_enabled,separate_group_ml;
   ml_formats_t hdr_bt_formats;
@@ -285,7 +356,7 @@ endfunction
   logic [7:0] mlane_selector;
 
   function automatic bit valid_group_assignment(input logic [7:0] encoded_address);
-    return !bridge_enable && !$isunknown(encoded_address) && !encoded_address[0] &&
+    return !bridge_enable && !routing_enable && !$isunknown(encoded_address) && !encoded_address[0] &&
            legal_da(encoded_address[7:1]) &&
            !bridge_endpoint_id.exists(encoded_address[7:1]) &&
            !(encoded_address[7:1] inside {dynamic_addr,static_addr});
@@ -798,11 +869,12 @@ endfunction
     forever begin
       logic [7:0] h,v;
       bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
-      bit enter_bt,address_selected,wake_nack,bridge_match;
+      bit enter_bt,address_selected,wake_nack,bridge_match,route_match,static_route_manager;
+      octet_t route_id;
       enter_hdr=0; enter_bt=0;
       q=new(); q.code=0; q.count=0; restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
-      group_match=!bridge_enable && group_capacity && assigned && !$isunknown(h) &&
+      group_match=!bridge_enable && !routing_enable && group_capacity && assigned && !$isunknown(h) &&
                   group_addresses[h[7:1]];
       if(h==8'hfc) begin
         daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
@@ -810,7 +882,14 @@ endfunction
       end
       bridge_match=bridge_enable && assigned && !direct_pending && !$isunknown(h) &&
                     bridge_endpoint_id.exists(h[7:1]);
-      address_selected=!$isunknown(h) && (bridge_match || h==8'hfc || (h==8'hfd && daa && !assigned) ||
+      route_match=routing_enable && !direct_pending && !$isunknown(h) &&
+                   route_by_address.exists(h[7:1]);
+      if(route_match) route_id=route_by_address[h[7:1]];
+      static_route_manager=routing_enable && direct_pending && ccc==SETROUTE &&
+                           !h[0] && legal_da(static_addr) && h[7:1]==static_addr;
+      address_selected=!$isunknown(h) && (bridge_match || static_route_manager ||
+          (route_match && (!h[0] || route_read_results.exists(route_id))) ||
+          h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (group_match && !h[0] && (!direct_pending || (group_accepts_ccc(ccc) &&
@@ -829,7 +908,8 @@ endfunction
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
            !(direct_pending && directed_activity_ccc(ccc) && h[0]) &&
            !(direct_pending && ccc==SETBRGTGT && (!bridge_enable || h[0])) &&
-           !(direct_pending && bridge_enable && ccc inside {8'h9b,8'h9c}) &&
+           !(direct_pending && ccc==SETROUTE && (!routing_enable || h[0])) &&
+           !(direct_pending && (bridge_enable || routing_enable) && ccc inside {8'h9b,8'h9c}) &&
            !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready ||
              role_stale || role_delayed() || !controller_pass_back_ready())) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
@@ -841,7 +921,7 @@ endfunction
         if(wake_nack) activity_nacks++;
         // Preserve multi-target CCC context across another target's segment.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME,8'h91}) || directed_event_ccc(ccc) ||
-                              directed_activity_ccc(ccc) || ccc==SETBRGTGT ||
+                              directed_activity_ccc(ccc) || ccc inside {SETBRGTGT,SETROUTE} ||
                               (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                               (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
@@ -869,7 +949,7 @@ endfunction
           @(negedge scl);
         end
         sda_oe=0; read_byte(v); @(negedge scl);
-        if((^v)===1 && legal_da(v[7:1])) begin
+        if((^v)===1 && legal_da(v[7:1]) && !route_by_address.exists(v[7:1])) begin
           dynamic_addr=v[7:1]; assigned=1; daa=0; sda_oe=1;
           @(posedge scl); @(negedge scl); sda_oe=0;
         end else q.code=2;
@@ -882,10 +962,16 @@ endfunction
         q.meta=0;
         q.side.push_back(32'(bridge_endpoint_id[h[7:1]]));
       end
+      if(route_match) begin
+        q.meta=0;
+        q.side.push_back(32'(route_id));
+        q.side.push_back(32'(route_counter[route_id]));
+        q.side.push_back(route_revision);
+      end
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME}) || directed_event_ccc(ccc) ||
-                       directed_activity_ccc(ccc) || ccc==SETBRGTGT ||
+                       directed_activity_ccc(ccc) || ccc inside {SETBRGTGT,SETROUTE} ||
                        (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                        (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc);
       end
@@ -894,7 +980,11 @@ endfunction
           if(h[0]) begin
             int unsigned tx_count;
             bit [3:1] probe_lanes;
-            if(private_regs) begin
+            if(route_match) begin
+              r=route_read_results[route_id].pop_front();
+              if(!route_read_results[route_id].size()) route_read_results.delete(route_id);
+              q.side[1]=r.id;
+            end else if(private_regs) begin
               r=new();
               for(int i=0;i<read_bytes;i++)
                 r.data.push_back(reg_byte((register_pointer+i)%register_capacity));
@@ -966,7 +1056,8 @@ endfunction
               q.code=2;
               if(getstatus_enable && assigned) status_protocol_error=1;
             end
-            if(q.meta==SETBRGTGT && q.data.size()==766) q.code=2;
+            if((q.meta inside {SETBRGTGT,SETROUTE} && q.data.size()==766) ||
+               (route_match && q.data.size()>=route_max_bytes)) q.code=2;
             else q.data.push_back(v);
             if(h==8'hfc && q.data.size()>1) begin
               getstatus_format1=0;
@@ -995,7 +1086,7 @@ endfunction
             end
             if((q.meta inside {8'h87,8'h88}) && q.data.size()==1) begin
               if(!q.code && !$isunknown(v) && !v[0] && legal_da(v[7:1]) &&
-                 !bridge_endpoint_id.exists(v[7:1])) begin
+                 !bridge_endpoint_id.exists(v[7:1]) && !route_by_address.exists(v[7:1])) begin
                 dynamic_addr=v[7:1]; assigned=1; daa=0;
               end else q.code=2;
             end
@@ -1013,6 +1104,7 @@ endfunction
               if(v==8'h06) begin
                 assigned=0; daa=0; group_addresses='0; hdr_bt_group_formats.delete();
                 clear_bridge_targets();
+                clear_routes();
               end
             end
           end
@@ -1066,6 +1158,8 @@ endfunction
       end
       if(private_regs) finish_private(q);
       if(q.write && q.meta==SETBRGTGT && bridge_enable) apply_bridge_targets(q);
+      if(q.write && q.meta==SETROUTE && routing_enable) apply_routes(q);
+      if(q.write && !q.code && route_match) route_counter[route_id]++;
       if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]===SETAASA) begin
         q.meta=SETAASA;
         if(q.data.size()!=1) q.code=2;
@@ -1352,6 +1446,7 @@ endfunction
       if(action==8'h02 || !peripheral_reset_keeps_address) begin
         assigned=0; dynamic_addr=0; group_addresses='0; hdr_bt_group_formats.delete();
         clear_bridge_targets();
+        clear_routes();
       end
       if(flush_on_reset) discard_queued();
     end
@@ -1415,6 +1510,7 @@ endfunction
       activity_nacks=0;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
       clear_bridge_targets();
+      clear_routes();
       hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();

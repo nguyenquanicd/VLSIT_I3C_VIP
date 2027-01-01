@@ -89,6 +89,15 @@ class i3c_transfer extends uvm_sequence_item;
     return i3c_topology_pkg::decode_bridge_targets(header[7:1],words,targets);
   endfunction
 
+  function bit get_routes(output i3c_topology_pkg::routing_entries_t routes);
+    routes.delete();
+    if(hdr || hdr_bt || aborted_by_reset || malformed || !restarted ||
+       read_en!==0 || header_ack!==1 || group_addressed ||
+       observed_ccc!==i3c_topology_pkg::SETROUTE || ninth.size()!=words.size()) return 0;
+    foreach(words[i]) if(ninth[i]!==~^words[i][7:0]) return 0;
+    return i3c_topology_pkg::decode_routes(header[7:1],words,routes);
+  endfunction
+
   function bit get_controller_role_reply(output logic [7:0] reply,
                                           output bit committed);
     reply='x; committed=0;
@@ -505,7 +514,7 @@ class i3c_monitor extends uvm_monitor;
       pending_ccc=cmd; pending_defining=selector;
     end
     if(item.repeated_end && !item.malformed &&
-       cmd inside {[8'h82:8'h85],i3c_topology_pkg::SETBRGTGT,8'h9a,8'h9b,8'h9c,
+       cmd inside {[8'h82:8'h85],i3c_topology_pkg::SETBRGTGT,i3c_topology_pkg::SETROUTE,8'h9a,8'h9b,8'h9c,
                    i3c_topology_pkg::MLANE_DIRECT}) begin
       pending_ccc=cmd;
       pending_defining=selector;
