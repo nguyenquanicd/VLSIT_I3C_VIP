@@ -109,6 +109,22 @@ task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
   end
   stop_bus();
 endtask
+task automatic set_bridge_targets(input logic [6:0] bridge,input bridge_targets_t targets,
+                                  output int unsigned status);
+  payload_t bytes;
+  bit ack;
+  status=1;
+  if(rst_n!==1 || !valid_bridge_targets(bridge,targets) || group_members.exists(bridge)) return;
+  bytes.push_back(8'(targets.size()));
+  foreach(targets[i]) begin
+    bytes.push_back({targets[i].dynamic_addr,1'b0});
+    bytes.push_back(targets[i].endpoint_id[15:8]);
+    bytes.push_back(targets[i].endpoint_id[7:0]);
+  end
+  ccc_write(SETBRGTGT,bridge,bytes,ack);
+  status=ack?0:2;
+endtask
+
 // Send one SDR bus context announcement. Call again to layer another context.
 task automatic set_bus_context(input logic [7:0] bus_context,
                                input bit [7:0] context_data[$],output bit ack);

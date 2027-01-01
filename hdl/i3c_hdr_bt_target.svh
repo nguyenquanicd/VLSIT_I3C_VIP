@@ -77,7 +77,7 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
              bt_query_selector_supported(direct_ccc,direct_selector) &&
              !(header.read_en && group_address) &&
              (!(direct_ccc inside {[8'h89:8'h8c]}) || length_limits_enable) &&
-             (!(direct_ccc inside {8'h9b,8'h9c}) || group_capacity!=0) &&
+             (!(direct_ccc inside {8'h9b,8'h9c}) || (!bridge_enable && group_capacity!=0)) &&
              (direct_ccc!=8'h9b || (!group_address && $countones(group_addresses)<group_capacity));
     if(accepted && header.read_en && !(direct_ccc inside {8'h8b,8'h8c})) begin
       if(direct_ccc===MLANE_DIRECT) begin

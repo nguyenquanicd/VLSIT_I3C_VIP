@@ -73,6 +73,20 @@ endfunction
   bit setaasa_enable=0;
   bit [47:0] pid;
   bit [7:0] bcr,dcr,ccc;
+  bit bridge_enable;
+  bridge_targets_t bridge_targets;
+  logic [15:0] bridge_endpoint_id[address_t];
+
+  function automatic void clear_bridge_targets();
+    bridge_targets.delete();
+    bridge_endpoint_id.delete();
+  endfunction
+
+  function automatic bit snapshot_bridge_targets(output bridge_targets_t targets);
+    targets=bridge_targets;
+    return bridge_enable;
+  endfunction
+
   bit getstatus_enable,getstatus_format1,status_protocol_error;
   bit [7:0] status_vendor;
   bit [1:0] status_activity;
@@ -252,14 +266,28 @@ endfunction
   bit group_getcaps_format1;
   int unsigned group_capacity=0;
   bit [127:0] group_addresses;
+
+  function automatic void apply_bridge_targets(input packet q);
+    bridge_targets_t candidate;
+    if(q.code) return;
+    if(!decode_bridge_targets(dynamic_addr,q.data,candidate)) begin
+      q.code=2;
+      return;
+    end
+    clear_bridge_targets();
+    bridge_targets=candidate;
+    foreach(candidate[i]) if(candidate[i].dynamic_addr!=0)
+      bridge_endpoint_id[candidate[i].dynamic_addr]=candidate[i].endpoint_id;
+  endfunction
   bit mlane_enabled,separate_group_ml;
   ml_formats_t hdr_bt_formats;
   octet_t hdr_bt_dynamic_format,hdr_bt_group_formats[address_t];
   logic [7:0] mlane_selector;
 
   function automatic bit valid_group_assignment(input logic [7:0] encoded_address);
-    return !$isunknown(encoded_address) && !encoded_address[0] &&
+    return !bridge_enable && !$isunknown(encoded_address) && !encoded_address[0] &&
            legal_da(encoded_address[7:1]) &&
+           !bridge_endpoint_id.exists(encoded_address[7:1]) &&
            !(encoded_address[7:1] inside {dynamic_addr,static_addr});
   endfunction
 
@@ -375,7 +403,7 @@ endfunction
   endfunction
 
   function automatic bit group_accepts_ccc(input byte unsigned command);
-    return command inside {8'h80,8'h81,8'h89,8'h8a,8'h92,8'h9c,MLANE_DIRECT};
+    return command inside {[8'h80:8'h85],8'h89,8'h8a,8'h92,8'h9c,MLANE_DIRECT};
   endfunction
   bit reset_ibi_enabled=1,reset_join_enabled=1;
   bit ibi_enabled=1,join_enabled=1;
@@ -770,17 +798,19 @@ endfunction
     forever begin
       logic [7:0] h,v;
       bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
-      bit enter_bt,address_selected,wake_nack;
+      bit enter_bt,address_selected,wake_nack,bridge_match;
       enter_hdr=0; enter_bt=0;
-      q=new(); restart=0; read_turnaround=0;
+      q=new(); q.code=0; q.count=0; restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
-      group_match=group_capacity && assigned && !$isunknown(h) &&
+      group_match=!bridge_enable && group_capacity && assigned && !$isunknown(h) &&
                   group_addresses[h[7:1]];
       if(h==8'hfc) begin
         daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
         handoff_selector_seen=0; handoff_selector='x; mlane_selector='x;
       end
-      address_selected=!$isunknown(h) && (h==8'hfc || (h==8'hfd && daa && !assigned) ||
+      bridge_match=bridge_enable && assigned && !direct_pending && !$isunknown(h) &&
+                    bridge_endpoint_id.exists(h[7:1]);
+      address_selected=!$isunknown(h) && (bridge_match || h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (group_match && !h[0] && (!direct_pending || (group_accepts_ccc(ccc) &&
@@ -798,6 +828,8 @@ endfunction
              (!group_getcaps_format1 && !handoff_selector_seen))) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
            !(direct_pending && directed_activity_ccc(ccc) && h[0]) &&
+           !(direct_pending && ccc==SETBRGTGT && (!bridge_enable || h[0])) &&
+           !(direct_pending && bridge_enable && ccc inside {8'h9b,8'h9c}) &&
            !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready ||
              role_stale || role_delayed() || !controller_pass_back_ready())) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
@@ -809,7 +841,7 @@ endfunction
         if(wake_nack) activity_nacks++;
         // Preserve multi-target CCC context across another target's segment.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME,8'h91}) || directed_event_ccc(ccc) ||
-                              directed_activity_ccc(ccc) ||
+                              directed_activity_ccc(ccc) || ccc==SETBRGTGT ||
                               (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                               (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
@@ -846,10 +878,14 @@ endfunction
       private_sdr=assigned && (h[7:1]==dynamic_addr || group_match) &&
                   h[7:1]!=7'h7e && !direct_pending;
       private_regs=register_mode && private_sdr;
+      if(bridge_match) begin
+        q.meta=0;
+        q.side.push_back(32'(bridge_endpoint_id[h[7:1]]));
+      end
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME}) || directed_event_ccc(ccc) ||
-                       directed_activity_ccc(ccc) ||
+                       directed_activity_ccc(ccc) || ccc==SETBRGTGT ||
                        (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                        (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc);
       end
@@ -930,7 +966,8 @@ endfunction
               q.code=2;
               if(getstatus_enable && assigned) status_protocol_error=1;
             end
-            q.data.push_back(v);
+            if(q.meta==SETBRGTGT && q.data.size()==766) q.code=2;
+            else q.data.push_back(v);
             if(h==8'hfc && q.data.size()>1) begin
               getstatus_format1=0;
               group_getcaps_format1=0;
@@ -957,7 +994,8 @@ endfunction
               end
             end
             if((q.meta inside {8'h87,8'h88}) && q.data.size()==1) begin
-              if(!q.code && !$isunknown(v) && !v[0] && legal_da(v[7:1])) begin
+              if(!q.code && !$isunknown(v) && !v[0] && legal_da(v[7:1]) &&
+                 !bridge_endpoint_id.exists(v[7:1])) begin
                 dynamic_addr=v[7:1]; assigned=1; daa=0;
               end else q.code=2;
             end
@@ -974,6 +1012,7 @@ endfunction
               if(v==8'h07 && !assigned) daa=1;
               if(v==8'h06) begin
                 assigned=0; daa=0; group_addresses='0; hdr_bt_group_formats.delete();
+                clear_bridge_targets();
               end
             end
           end
@@ -1026,6 +1065,7 @@ endfunction
         end
       end
       if(private_regs) finish_private(q);
+      if(q.write && q.meta==SETBRGTGT && bridge_enable) apply_bridge_targets(q);
       if(q.write && !enter_hdr && h==8'hfc && q.data.size() && q.data[0]===SETAASA) begin
         q.meta=SETAASA;
         if(q.data.size()!=1) q.code=2;
@@ -1311,6 +1351,7 @@ endfunction
       foreach(hdr_bt_group_formats[g]) hdr_bt_group_formats[g]=0;
       if(action==8'h02 || !peripheral_reset_keeps_address) begin
         assigned=0; dynamic_addr=0; group_addresses='0; hdr_bt_group_formats.delete();
+        clear_bridge_targets();
       end
       if(flush_on_reset) discard_queued();
     end
@@ -1373,6 +1414,7 @@ endfunction
       role_stale=0; role_waiting_groups=0; role_processing_until=0; apply_activity_hint(0);
       activity_nacks=0;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
+      clear_bridge_targets();
       hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();
       advertised_topology.clear();
       getstatus_format1=0; status_protocol_error=0; reset_length_limits();
