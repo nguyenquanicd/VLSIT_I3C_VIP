@@ -76,8 +76,15 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
              (!(direct_ccc inside {8'h9b,8'h9c}) || group_capacity!=0) &&
              (direct_ccc!=8'h9b || (!group_address && $countones(group_addresses)<group_capacity));
     if(accepted && header.read_en && !(direct_ccc inside {8'h8b,8'h8c})) begin
-      response=read_target_information(direct_ccc,direct_selector);
-      accepted=response.data.size()!=0;
+      if(direct_ccc===MLANE_DIRECT) begin
+        if(mlane_enabled &&
+           (direct_selector!=ML_GROUP_CAPS || group_capacity!=0) &&
+           (direct_selector!=ML_GROUP_REPORT || separate_group_ml))
+          response=read_mlane(direct_selector);
+      end else response=read_target_information(direct_ccc,direct_selector);
+      accepted=response!=null && response.data.size()!=0;
+      if(accepted && direct_ccc===MLANE_DIRECT)
+        accepted=response.data.size()+(response.data.size()%2)<=hdr_bt_max_bytes;
     end
   end else begin
     accepted=accepted && addressed && $isunknown(direct_ccc);

@@ -39,7 +39,7 @@ package i3c_hdr_bt_pkg;
 
   function automatic bit bt_supports_ccc(input octet_t opcode);
     return opcode inside {[8'h00:8'h05], [8'h80:8'h85], [8'h09:8'h0a], [8'h89:8'h8c],
-                          8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS};
+                          8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT};
   endfunction
 
   function automatic bit bt_ccc_has_event_mask(input logic [7:0] opcode);
@@ -51,16 +51,25 @@ package i3c_hdr_bt_pkg;
   endfunction
 
   function automatic bit bt_ccc_is_read(input logic [7:0] opcode);
-    return opcode inside {8'h8b,8'h8c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS};
+    return opcode inside {8'h8b,8'h8c,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS,MLANE_DIRECT};
   endfunction
 
   function automatic bit bt_query_selector_supported(input logic [7:0] opcode,selector);
+    if(opcode===MLANE_DIRECT)
+      return !$isunknown(selector) && selector inside {ML_FORMATS,ML_HDR_BT,ML_GROUP_CAPS,ML_GROUP_REPORT};
     return selector===0 ||
            (selector===ROLE_SELECTOR && opcode inside {GETSTATUS,GETMXDS,GETCAPS});
   endfunction
 
   function automatic int unsigned bt_ccc_wire_budget(input logic [7:0] opcode,selector);
     case(opcode)
+      MLANE_DIRECT: begin
+        case(selector)
+          ML_FORMATS: return 256;
+          ML_GROUP_REPORT: return 766;
+          default: return 2;
+        endcase
+      end
       8'h8c: return 4;
       GETMXDS: return selector===ROLE_SELECTOR?2:6;
       GETCAPS: return selector===ROLE_SELECTOR?2:4;
@@ -75,6 +84,19 @@ package i3c_hdr_bt_pkg;
     if(bt_ccc_has_read_limit(opcode))
       return wire_count==4?3:(wire_count==2?2:-1);
     case(opcode)
+      MLANE_DIRECT: begin
+        if(wire_count<2 || wire_count%2 || wire_count>bt_ccc_wire_budget(opcode,selector)) return -1;
+        case(selector)
+          ML_HDR_BT,ML_GROUP_CAPS: return wire_count==2?1:-1;
+          ML_FORMATS: return wire_count;
+          ML_GROUP_REPORT: begin
+            if(wire_count%3==1) return wire_count;
+            if(wire_count%3==2) return wire_count-1;
+            return -1;
+          end
+          default: return -1;
+        endcase
+      end
       8'h8e,8'h8f: return wire_count==2?1:-1;
       GETSTATUS,8'h8b: return wire_count==2?2:-1;
       GETMXDS: begin

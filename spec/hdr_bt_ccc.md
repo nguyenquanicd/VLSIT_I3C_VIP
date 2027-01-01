@@ -44,3 +44,7 @@ See [Group membership in HDR-BT](hdr_bt_groups.md). Runtime qualification remain
 ## HDR-BT target information queries
 
 See [HDR-BT target information queries](hdr_bt_queries.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT MLANE queries
+
+See [HDR-BT MLANE queries](hdr_bt_mlane_get.md). Runtime qualification remains NOT_RUN.

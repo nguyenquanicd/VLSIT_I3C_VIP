@@ -268,10 +268,10 @@ endfunction
     endcase
   endfunction
 
-  function automatic packet read_mlane();
+  function automatic packet read_mlane(input logic [7:0] selector);
     packet reply;
     reply=new();
-    case(mlane_selector)
+    case(selector)
       ML_FORMATS: begin
         for(int i=0;i<256;i++) if(hdr_bt_formats[i]) begin
           reply.data.push_back(ML_HDR_BT);
@@ -779,7 +779,7 @@ endfunction
                 r.data.push_back(reg_byte((register_pointer+i)%register_capacity));
             end else if(q.meta==MLANE_DIRECT) begin
               q.side.push_back(mlane_selector);
-              r=read_mlane();
+              r=read_mlane(mlane_selector);
             end else if(handoff_selector_seen && handoff_selector===ROLE_SELECTOR &&
                        role_ccc(q.meta[7:0])) begin
               r=read_target_information(q.meta[7:0],handoff_selector);

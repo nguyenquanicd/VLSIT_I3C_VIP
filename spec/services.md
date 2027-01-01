@@ -165,3 +165,7 @@ See [HDR-BT target information queries](hdr_bt_queries.md). Runtime qualificatio
 ## SDR bus context announcements
 
 See [SDR bus context announcements](bus_context.md). Runtime qualification remains NOT_RUN.
+
+## HDR-BT MLANE queries
+
+See [HDR-BT MLANE queries](hdr_bt_mlane_get.md). Runtime qualification remains NOT_RUN.
