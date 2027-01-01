@@ -4,6 +4,18 @@ Arm the successor with await_controller_role. Call prepare_and_handoff_controlle
 
 When CRHDLY requests a different activity state, the active controller sends broadcast ENTAS0 through ENTAS3. The selected state determines both CE3 wait windows, with a minimum of 100 us. State 2 extends each window to 2 ms and state 3 to 50 ms. The responder exposes broadcast and accepted directed ENTAS updates as bus_activity_hint. See the [GETMXDS CRHDLY response format](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=143).
 
+## Target wake latency after ENTAS
+
+Before starting the responder, call `configure_activity_wakeup(state1, state2, state3)` with time values to enable early-address NACK behavior. For example, pass `(20us, 400us, 5ms)`. Each nonzero latency opts into sleeping for that state. The respective limits are 100 µs, 2 ms and 50 ms. Zero keeps the Target ready for that state, and all three values default to zero. ENTAS0 selects immediate readiness.
+
+A valid broadcast or directed ENTAS sets the activity hint. For a configured state, the Target expects to become ready by the activity interval's end. A new SDR START begins waking the Target early and can shorten the wait to the configured latency from that START. The Target leaves an otherwise eligible address unacknowledged if the ACK slot arrives before that deadline. A later retry can be accepted once the Target wakes. Early wake starts on bus activity even when the address is for another Target. The original ENTAS train can address multiple Targets using repeated STARTs; this responder retains the directed command across other Targets' segments. A valid HDR-BT ENTAS sets the same hint for the next SDR START.
+
+Read `activity_nacks` for the count of address ACKs suppressed by this model. Other Targets can still ACK a broadcast on the shared bus. Pin reset or a nonzero Target Reset action clears the pending delay, hint and counter. This policy governs incoming SDR headers; existing Target-initiated event scheduling and in-mode HDR handling use their own timing.
+
+[MIPI I3C Basic v1.2, Activity States](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=75) · [Directed and broadcast ENTAS formats](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=113)
+
+## Controller readiness and example
+
 When CRCAPS advertises deep sleep or processing delay, the active controller polls PRECR. A stale roster triggers a fresh DEFTGTS and the required DEFGRPA messages from the supplied device and group lists. Further polls use the requested interval until the responder is ready or the attempt count is exhausted. GETACCCR follows only after readiness. Use mark_role_deep_sleep on a responder configured to advertise deep sleep to model a missed roster. Use role_topology_processing to model the delay after a valid announcement. The responder rejects offers while stale or processing. See the [GETSTATUS PRECR format](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=131).
 
 Status 11 reports a broadcast NACK in preparation, 12 reports that the secondary cannot participate, and 13 reports missing resynchronization data or readiness polling exhaustion. The shared-pin handoff service supplies the other status codes. With address tracking enabled, the passive monitor reports the defining byte and get_handoff_preparation extracts a correctly terminated reply.

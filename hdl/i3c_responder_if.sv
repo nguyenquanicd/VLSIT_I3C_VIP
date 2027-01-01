@@ -384,12 +384,41 @@ endfunction
   bit role_precr_enable,role_delay_enable,role_capabilities_enable;
   bit role_capabilities_byte2,role_set_activity;
   bit [1:0] role_activity_state,bus_activity_hint;
+  time activity_wake_latency[4]='{default:0};
+  realtime activity_ready_at=0;
+  longint unsigned activity_nacks=0;
   octet_t role_caps1,role_caps2,role_status_vendor;
   time role_topology_processing;
   realtime role_processing_until;
   bit role_stale,role_waiting_groups;
   logic [7:0] handoff_selector;
   bit handoff_selector_seen;
+
+  function automatic bit configure_activity_wakeup(input time state1,state2,state3);
+    if(running || $isunknown({state1,state2,state3}) ||
+       state1>activity_interval(2'd1) || state2>activity_interval(2'd2) ||
+       state3>activity_interval(2'd3)) return 0;
+    activity_wake_latency='{0,state1,state2,state3};
+    return 1;
+  endfunction
+
+  function automatic bit directed_activity_ccc(input byte unsigned command);
+    return command inside {[8'h82:8'h85]};
+  endfunction
+
+  function automatic void apply_activity_hint(input bit [1:0] state_id);
+    bus_activity_hint=state_id;
+    activity_ready_at=$realtime;
+    if(activity_wake_latency[state_id])
+      activity_ready_at+=activity_interval(state_id);
+  endfunction
+
+  function automatic realtime begin_activity_wake();
+    realtime wake_by;
+    wake_by=$realtime+activity_wake_latency[bus_activity_hint];
+    if(wake_by<activity_ready_at) activity_ready_at=wake_by;
+    return activity_ready_at;
+  endfunction
 
   function automatic bit role_delayed();
     return role_waiting_groups || $realtime<role_processing_until;
@@ -735,11 +764,13 @@ endfunction
   endtask
   task automatic respond();
     packet q,r;
+    realtime wake_deadline;
     do @(negedge sda); while(scl!==1);
+    wake_deadline=begin_activity_wake();
     forever begin
       logic [7:0] h,v;
       bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
-      bit enter_bt;
+      bit enter_bt,address_selected,wake_nack;
       enter_hdr=0; enter_bt=0;
       q=new(); restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
@@ -749,7 +780,7 @@ endfunction
         daa=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
         handoff_selector_seen=0; handoff_selector='x; mlane_selector='x;
       end
-      if($isunknown(h) || !(h==8'hfc || (h==8'hfd && daa && !assigned) ||
+      address_selected=!$isunknown(h) && (h==8'hfc || (h==8'hfd && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (group_match && !h[0] && (!direct_pending || (group_accepts_ccc(ccc) &&
@@ -766,15 +797,19 @@ endfunction
            !(direct_pending && group_capacity && ccc==GETCAPS && (!h[0] ||
              (!group_getcaps_format1 && !handoff_selector_seen))) &&
            !(direct_pending && directed_event_ccc(ccc) && h[0]) &&
+           !(direct_pending && directed_activity_ccc(ccc) && h[0]) &&
            !(direct_pending && ccc==8'h91 && (!h[0] || !controller_capable() || !role_ready ||
              role_stale || role_delayed() || !controller_pass_back_ready())) &&
            !(direct_pending && getstatus_enable && getstatus_format1 && !h[0]) &&
            !(direct_pending && direct_length_ccc(ccc) && h[0]!=(ccc>=8'h8b)) &&
-           !(target_reset_enable && direct_pending && ccc==8'h9a && !rstact_target_ack(h[0]))))) begin
-        @(negedge scl);
-        // A different target may be first in a directed identity read.
-        // Keep the CCC until the next repeated START or a terminating STOP.
+           !(target_reset_enable && direct_pending && ccc==8'h9a && !rstact_target_ack(h[0]))));
+      @(negedge scl);
+      wake_nack=address_selected && $realtime<wake_deadline;
+      if(!address_selected || wake_nack) begin
+        if(wake_nack) activity_nacks++;
+        // Preserve multi-target CCC context across another target's segment.
         if(direct_pending && ((ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME,8'h91}) || directed_event_ccc(ccc) ||
+                              directed_activity_ccc(ccc) ||
                               (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                               (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc)) &&
            !$isunknown(h)) begin
@@ -786,7 +821,7 @@ endfunction
         end
         direct_pending=0; return;
       end
-      @(negedge scl); sda_out=0; sda_oe=1; @(posedge scl); @(negedge scl); sda_oe=0;
+      sda_out=0; sda_oe=1; @(posedge scl); @(negedge scl); sda_oe=0;
       if(target_reset_enable && direct_pending && ccc==8'h90 && h[7:1]!=7'h7e)
         reset_escalation=0;
       if(target_reset_enable && direct_pending && ccc==8'h9a && h[7:1]!=7'h7e) begin
@@ -814,6 +849,7 @@ endfunction
       if(direct_pending && h[7:1]!=7'h7e) begin
         q.meta=ccc;
         direct_pending=(ccc inside {8'h8d,8'h8e,8'h8f,SETXTIME_DIRECT,GETXTIME}) || directed_event_ccc(ccc) ||
+                       directed_activity_ccc(ccc) ||
                        (getstatus_enable && getstatus_format1) || role_ccc(ccc) || direct_length_ccc(ccc) ||
                        (target_reset_enable && ccc==8'h9a) || ccc==MLANE_DIRECT || group_ccc_continues(ccc);
       end
@@ -1027,10 +1063,10 @@ endfunction
          q.count==2 && !q.code) status_protocol_error=0;
       if(q.write && !q.code && !enter_hdr) begin
         if(h==8'hfc && q.data.size()==1 && q.data[0] inside {[8'h02:8'h05]}) begin
-          bus_activity_hint=2'(q.data[0]-8'h02);
+          apply_activity_hint(2'(q.data[0]-8'h02));
           q.meta=q.data[0];
         end else if(h!=8'hfc && !q.data.size() && q.meta inside {[8'h82:8'h85]})
-          bus_activity_hint=2'(q.meta-8'h82);
+          apply_activity_hint(2'(q.meta-8'h82));
       end
       if(q.write && !enter_hdr && ((h==8'hfc && q.data.size() && q.data[0] inside {8'h00,8'h01}) ||
               (h!=8'hfc && directed_event_ccc(q.meta[7:0])))) begin
@@ -1260,7 +1296,8 @@ endfunction
     reset_escalation=action==8'h01 && whole_target_reset_supported;
     if(action!=0) begin
       reset_epoch++; advertised_topology.clear(); last_role_response='x;
-      role_stale=0; role_waiting_groups=0; role_processing_until=0; bus_activity_hint=0;
+      role_stale=0; role_waiting_groups=0; role_processing_until=0; apply_activity_hint(0);
+      activity_nacks=0;
       daa=0; ccc=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
       status_protocol_error=0;
       event_queue.delete();
@@ -1333,7 +1370,8 @@ endfunction
       reset_action_valid=0; reset_escalation=0; rstact_direct_valid=0;
       target_reset_patterns=0; last_target_reset=0;
       role_offers_committed=0; last_role_response='x;
-      role_stale=0; role_waiting_groups=0; role_processing_until=0; bus_activity_hint=0;
+      role_stale=0; role_waiting_groups=0; role_processing_until=0; apply_activity_hint(0);
+      activity_nacks=0;
       daa=0; assigned=0; dynamic_addr=0; group_addresses='0; event_queue.delete();
       hdr_bt_dynamic_format=0; hdr_bt_group_formats.delete();
       advertised_topology.clear();

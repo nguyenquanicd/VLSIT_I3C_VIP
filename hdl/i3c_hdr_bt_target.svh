@@ -384,7 +384,7 @@ task automatic receive_hdr_bt_message();
       if(status==BT_OK && header.read_en && message_ccc===GETSTATUS && message_selector===0)
         status_protocol_error=0;
       if(status==BT_OK && message_ccc inside {[8'h02:8'h05],[8'h82:8'h85]})
-        bus_activity_hint=2'(message_ccc[6:0]-7'h02);
+        apply_activity_hint(2'(message_ccc[6:0]-7'h02));
       if(status==BT_OK && group_capacity) begin
         case(message_ccc)
           8'h9b: begin

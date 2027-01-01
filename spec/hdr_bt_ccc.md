@@ -4,6 +4,8 @@ Enable hdr_bt_ccc_enable together with hdr_bt_enable. Call hdr_bt_ccc for broadc
 
 The Indicator uses the common packing for the selected coding. A Direct CCC then sends a Selector after each HDR Restart. The Selector carries the destination address and uses common header packing. Any Data and CRC blocks use the selected endpoint format. Broadcast data uses common packing. ENTASx, the Direct Indicator and the Direct termination marker have no data or CRC block. The target applies ENTAS to its existing bus activity hint and SETMWL to the configured length policy. GETMWL returns its current two-byte value.
 
+An accepted HDR-BT ENTAS also arms the optional [Target wake-latency model](handoff_preparation.md#target-wake-latency-after-entas) for the next SDR address train.
+
 Pass generic messages in following to continue after the command. A Direct CCC followed by generic messages uses the unacknowledged 7Eh/read marker. Ending the chain exits HDR directly. Results are ordered by wire blocks, including the Indicator, Selectors and any termination marker. Broadcast acceptance is aggregate. Confirm supported participants before using broadcast on a mixed bus.
 
 The managed API uses controller-driven SCL and CRC-16 for its CCC segments. The supported commands are a subset of HDR-mode CCCs. See [HDR-BT CCC framing and end procedures](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=336).
