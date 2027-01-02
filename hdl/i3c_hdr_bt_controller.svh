@@ -424,11 +424,9 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
           end
         end
         if(status==BT_OK) begin
-          retry_header(8'hfc,4,acked);
+          start_arbitrated_sdr_ccc(enter_bt,acked);
           if(!acked) status=BT_NACK;
           else begin
-            for(int j=7;j>=0;j--) sdr(enter_bt[j],1);
-            sdr(~^enter_bt,1);
             entered=1;
             foreach(messages[i]) begin
               bt_message_result_t result;

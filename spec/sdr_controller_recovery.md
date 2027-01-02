@@ -26,6 +26,6 @@ The controller ends the attempt with STOP on the first mismatch. The block inter
 
 `ce1_errors` counts detected mismatches. The status-bearing services return `SDR_CE1_STATUS` (12) when a mismatch remains their final error. The common CCC write interface returns an unsuccessful ACK result when it exhausts recovery. Checked transfers require `sda_in` to reflect the resolved bus.
 
-The catalog tracks remaining CE1 coverage in specialized SDR services, including target reset selection and controller handoff.
+Specialized services use the same SDA comparison for Target Reset selection, GETACCCR, group assignment, topology announcements, directed identity reads, event masks, MLANE, ENDXFER, HDR capability discovery and mode entry. Target Reset sends the reset pattern only after all selections succeed. A failed handoff cancellation ends the attempt without issuing another offer. Group and event writes retain progress for recipients completed before a mismatch; topology retries are local to the affected broadcast frame.
 
 Runtime qualification is deferred.

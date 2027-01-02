@@ -389,10 +389,8 @@ task automatic prepare_controller_handoff(input bit [6:0] candidate,
       if(profile.crhdly[2]) begin
         octet_t command;
         command=8'h02+{6'b0,profile.crhdly[1:0]};
-        retry_header(8'hfc,4,ack);
+        start_arbitrated_sdr_ccc(command,ack);
         if(!ack) begin status=11; return; end
-        for(int j=7;j>=0;j--) sdr(command[j],1);
-        sdr(~^command,1);
         stop_bus();
       end
     end

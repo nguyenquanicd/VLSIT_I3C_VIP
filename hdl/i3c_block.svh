@@ -317,6 +317,11 @@ task automatic read_sdr_ccc_response(input int unsigned minimum,maximum,
     if(lane_capture!=null && i==0) lane_capture.lane_t=hdr_bt_sda_in;
     if(i+1==maximum || tbit!==1 || $isunknown(received)) begin
       sda_out=0; sda_oe=1; tick();
+      if(sdr_ce1_mismatch(0)) begin
+        status=SDR_CE1_STATUS;
+        scl=0;
+        break;
+      end
     end
     scl=0;
     if($isunknown({received,tbit})) break;
@@ -376,7 +381,7 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
     end
     read_sdr_ccc_response(minimum,maximum,payload,status,lane_capture,allow_controller_end,valid_lengths);
     stop_bus();
-    if(status!=4) return;
+    if(status!=4 && status!=SDR_CE1_STATUS) return;
   end
 endtask
 
@@ -687,13 +692,12 @@ task automatic event_tail(input bit [127:0] allowed,with_data,
   stop_bus();
 endtask
 
-task automatic rstact_bytes(input bit directed,input byte unsigned action);
+task automatic rstact_bytes(input bit directed,input byte unsigned action,
+    output bit mismatch);
   byte unsigned command;
   command=directed?8'h9a:8'h2a;
-  for(int j=7;j>=0;j--) sdr(command[j],1);
-  sdr(~^command,1);
-  for(int j=7;j>=0;j--) sdr(action[j],1);
-  sdr(~^action,1);
+  sdr_checked_byte(command,1,1,mismatch);
+  if(!mismatch) sdr_checked_byte(action,1,1,mismatch);
 endtask
 
 task automatic drive_target_reset(input time hold_time,input bit from_idle,
@@ -749,26 +753,33 @@ task automatic target_reset(input bit use_broadcast,input byte unsigned broadcas
     fork
       begin
         if(!use_broadcast && !targets.size()) drive_target_reset(hold_time,1,status);
-        else begin
+        else for(int attempt=0;attempt<2;attempt++) begin
           resolve_header(8'hfc,observed,won,loss);
           if(!won) begin
             event_tail('0,'0,0,0,observed,ignored,ignored_status);
             status=$isunknown(observed)?5:7;
           end else begin
-            bit broadcast_phase;
+            bit broadcast_phase,mismatch;
             broadcast_phase=1;
             sample_sdr_header_ack(ack_level);
-            if(ack_level===0 && use_broadcast) rstact_bytes(0,broadcast_action);
+            if(ack_level===0 && use_broadcast) rstact_bytes(0,broadcast_action,mismatch);
             foreach(targets[i]) begin
-              if(ack_level!==0) break;
+              if(ack_level!==0 || mismatch) break;
               if(use_broadcast || i) begin
                 broadcast_phase=1;
-                header_level(8'hfc,ack_level);
+                checked_sdr_header(8'hfc,ack_level,mismatch);
               end
-              if(ack_level!==0) break;
-              rstact_bytes(1,actions[i]);
+              if(ack_level!==0 || mismatch) break;
+              rstact_bytes(1,actions[i],mismatch);
+              if(mismatch) break;
               broadcast_phase=0;
-              header_level({targets[i],1'b0},ack_level);
+              checked_sdr_header({targets[i],1'b0},ack_level,mismatch);
+            end
+            if(mismatch) begin
+              status=SDR_CE1_STATUS;
+              stop_bus();
+              if(rst_n===1 && observed_scl===1 && sda_in===1) continue;
+              break;
             end
             if(ack_level===0) drive_target_reset(hold_time,0,status);
             else begin
@@ -777,6 +788,7 @@ task automatic target_reset(input bit use_broadcast,input byte unsigned broadcas
               else stop_bus();
             end
           end
+          break;
         end
         if(!status) begin
           capabilities.delete(); active_endxfer.delete(); group_members.delete();
@@ -862,7 +874,7 @@ task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_
         for(int attempt=0;attempt<2;attempt++) begin
           logic [7:0] header,ignored[$];
           logic ack;
-          bit won,malformed_response;
+          bit won,malformed_response,mismatch,cancel_failed;
           int unsigned loss,event_status;
           response='x;
           resolve_header(8'hfc,header,won,loss);
@@ -874,27 +886,31 @@ task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_
             sample_sdr_header_ack(ack);
             broadcast_failed=ack!==0;
             if(ack===0) begin
-              for(int j=7;j>=0;j--) sdr(opcode[j],1);
-              sdr(~^opcode,1);
-              header_level({candidate,1'b1},ack);
-              if(ack===0) begin
+              sdr_checked_byte(opcode,1,1,mismatch);
+              if(!mismatch) checked_sdr_header({candidate,1'b1},ack,mismatch);
+              if(mismatch) status=SDR_CE1_STATUS;
+              else if(ack===0) begin
                 logic [7:0] bytes_q[$];
                 int unsigned read_status;
                 read_sdr_ccc_response(1,1,bytes_q,read_status,null,0);
                 if(!read_status) response=bytes_q[0];
+                mismatch=read_status==SDR_CE1_STATUS;
                 malformed_response=read_status!=0 || response!=={candidate,~^candidate};
                 status=malformed_response?5:0;
               end else status=ack===1?2:5;
               if(status || !commit_offer) begin
-                header_level(8'hfc,ack);
-                broadcast_failed=ack!==0;
+                checked_sdr_header(8'hfc,ack,cancel_failed);
+                broadcast_failed=!cancel_failed && ack!==0;
+                mismatch|=cancel_failed;
                 if(!status) status=9;
               end
             end else status=ack===1?2:5;
             if(broadcast_failed) finish_broadcast_nack(ack);
             else stop_bus(!managed_stop || status!=0);
+            if(mismatch) status=SDR_CE1_STATUS;
           end
-          if(!malformed_response || rst_n!==1 || observed_scl!==1 || sda_in!==1) break;
+          if(cancel_failed || (!malformed_response && !mismatch) ||
+             rst_n!==1 || observed_scl!==1 || sda_in!==1) break;
         end
         done=1;
       end
@@ -910,7 +926,10 @@ task automatic accept_event(input bit accept,input int unsigned max_bytes,
    output bit[7:0] header,output logic[7:0] payload[$]);
   logic [7:0] sampled;
   int unsigned ignored;
-  event_frame({128{accept}},{128{max_bytes!=0}},accept,max_bytes,sampled,payload,ignored);
+  repeat(2) begin
+    event_frame({128{accept}},{128{max_bytes!=0}},accept,max_bytes,sampled,payload,ignored);
+    if(ignored!=SDR_CE1_STATUS) break;
+  end
   header=sampled;
 endtask
 
@@ -957,25 +976,33 @@ task automatic assign_group_address(input bit [6:0] group_addr,input bit [6:0] t
   fork begin
     fork
       begin
-        retry_header(8'hfc,4,ack);
-        status=ack?0:2;
-        if(ack) begin
-          const byte unsigned opcode=8'h9b;
-          bit [7:0] encoded;
-          for(int j=7;j>=0;j--) sdr(opcode[j],1);
-          sdr(~^opcode,1);
-          encoded={group_addr,1'b0};
-          foreach(targets[i]) begin
-            if(!group_members.exists(group_addr) || !group_members[group_addr][targets[i]]) begin
-              header_level({targets[i],1'b0},ack_level);
-              if(ack_level!==0) begin status=ack_level===1?2:5; break; end
-              for(int j=7;j>=0;j--) sdr(encoded[j],1);
-              sdr(~^encoded,1);
-              group_members[group_addr][targets[i]]=1;
+        repeat(2) begin
+          bit mismatch;
+          retry_header(8'hfc,4,ack);
+          status=ack?0:2;
+          if(ack) begin
+            const byte unsigned opcode=8'h9b;
+            bit [7:0] encoded;
+            sdr_checked_byte(opcode,1,1,mismatch);
+            encoded={group_addr,1'b0};
+            foreach(targets[i]) begin
+              if(mismatch) break;
+              if(i<completed) continue;
+              if(!group_members.exists(group_addr) || !group_members[group_addr][targets[i]]) begin
+                checked_sdr_header({targets[i],1'b0},ack_level,mismatch);
+                if(mismatch) break;
+                if(ack_level!==0) begin status=ack_level===1?2:5; break; end
+                sdr_checked_byte(encoded,1,1,mismatch);
+                if(mismatch) break;
+                group_members[group_addr][targets[i]]=1;
+              end
+              completed++;
             end
-            completed++;
+            stop_bus();
           end
-          stop_bus();
+          if(!mismatch) break;
+          status=SDR_CE1_STATUS;
+          if(rst_n!==1 || observed_scl!==1 || sda_in!==1) break;
         end
         done=1;
       end
@@ -1000,17 +1027,20 @@ task automatic announce_topology(input device_list_t devices,input group_list_t 
       begin
         status=0;
         foreach(frames[i]) begin
-          octet_t opcode;
-          opcode=frames[i].opcode;
-          retry_header(8'hfc,4,ack);
-          if(!ack) begin status=2; break; end
-          for(int j=7;j>=0;j--) sdr(opcode[j],1);
-          sdr(~^opcode,1);
-          foreach(frames[i].data[k]) begin
-            for(int j=7;j>=0;j--) sdr(frames[i].data[k][j],1);
-            sdr(~^frames[i].data[k],1);
+          repeat(2) begin
+            bit mismatch;
+            retry_header(8'hfc,4,ack);
+            if(!ack) begin status=2; break; end
+            sdr_checked_byte(frames[i].opcode,1,1,mismatch);
+            foreach(frames[i].data[k]) begin
+              if(mismatch) break;
+              sdr_checked_byte(frames[i].data[k],1,1,mismatch);
+            end
+            stop_bus();
+            status=mismatch?SDR_CE1_STATUS:0;
+            if(!mismatch || rst_n!==1 || observed_scl!==1 || sda_in!==1) break;
           end
-          stop_bus();
+          if(status) break;
           completed++;
         end
         done=1;
@@ -1040,13 +1070,15 @@ task automatic discover_hdr(input bit[6:0] address,output bit supported);
   repeat(2) begin
     logic [7:0] bytes_q[$];
     int unsigned status;
+    bit mismatch;
+    logic target_ack;
     if(rst_n!==1) return;
     retry_header(8'hfc,4,ack);
     if(!ack) return;
-    for(int i=7;i>=0;i--) sdr(cmd[i],1);
-    sdr(~^cmd,1);
-    start_header({address,1'b1},ack);
-    if(!ack) begin stop_bus(); return; end
+    sdr_checked_byte(cmd,1,1,mismatch);
+    if(!mismatch) checked_sdr_header({address,1'b1},target_ack,mismatch);
+    if(mismatch) begin stop_bus(); continue; end
+    if(target_ack!==0) begin stop_bus(); return; end
     read_sdr_ccc_response(1,1,bytes_q,status,null,1);
     stop_bus();
     if(!status) begin
@@ -1090,7 +1122,6 @@ endtask
 task automatic managed_ddr(input byte unsigned opcode,input bit[6:0] address,
     inout bit[15:0] data[$],output int status);
   bit ack,capable;
-  bit[7:0] cmd;
   bit[1:0] preambles[$];
   bit edges[$];
   logic observed[$];
@@ -1105,10 +1136,8 @@ task automatic managed_ddr(input byte unsigned opcode,input bit[6:0] address,
     discover_hdr(address,capable); if(!capable) return;
   end
   if(!group_members.exists(address) && !capabilities[address][0]) return;
-  retry_header(8'hfc,4,ack); if(!ack) return;
-  cmd='h20;
-  for(int i=7;i>=0;i--) sdr(cmd[i],1);
-  sdr(~^cmd,1);
+  enter_hdr_ddr(ack);
+  if(!ack) return;
   foreach(data[i]) preambles.push_back(i==0?2:3);
   hdr_encode(opcode,address,data,preambles,edges);
   if(!opcode[7]) begin hdr_ddr_edges(edges,0,observed); status=0; end
@@ -1199,11 +1228,20 @@ task automatic flow_ddr_words(input byte unsigned opcode,input bit[6:0] address,
 endtask
 
 task automatic enter_hdr_ddr(output bit ack);
-  const bit [7:0] enter_cmd=8'h20;
-  retry_header(8'hfc,4,ack);
-  if(!ack) return;
-  for(int i=7;i>=0;i--) sdr(enter_cmd[i],1);
-  sdr(~^enter_cmd,1);
+  start_arbitrated_sdr_ccc(8'h20,ack);
+endtask
+
+task automatic start_arbitrated_sdr_ccc(input octet_t command,output bit ack);
+  repeat(2) begin
+    bit mismatch;
+    retry_header(8'hfc,4,ack);
+    if(!ack) return;
+    sdr_checked_byte(command,1,1,mismatch);
+    if(!mismatch) return;
+    stop_bus();
+    ack=0;
+    if(rst_n!==1 || observed_scl!==1 || sda_in!==1) return;
+  end
 endtask
 
 // Match flags to ENDXFER settings already negotiated with this target.
@@ -1256,8 +1294,6 @@ endtask
 task automatic endxfer(input bit broadcast,rd,input bit[6:0] address,
     input byte unsigned subcommand,inout byte unsigned value,output bit ok);
   byte unsigned cmd;
-  logic [7:0] response;
-  logic tbit;
   ok=0;
   if(!(subcommand inside {ENDXFER_SETUP,ENDXFER_APPLY}) ||
      (!broadcast && !legal_da(address)) ||
@@ -1269,24 +1305,30 @@ task automatic endxfer(input bit broadcast,rd,input bit[6:0] address,
     end else active_endxfer.delete(address);
   end
   cmd=broadcast?ENDXFER_BCAST:ENDXFER_DIRECT;
-  retry_header('hfc,4,ok); if(!ok) return;
-  for(int i=7;i>=0;i--) sdr(cmd[i],1);
-  sdr(~^cmd,1);
-  for(int i=7;i>=0;i--) sdr(subcommand[i],1);
-  sdr(~^subcommand,1);
-  if(!broadcast) start_header({address,rd},ok);
-  if(ok && rd) begin
-    sda_oe=0;
-    for(int i=7;i>=0;i--) begin
-      tick(); scl=1; tick(); response[i]=sda_in; scl=0;
+  repeat(2) begin
+    bit mismatch;
+    logic target_ack;
+    retry_header(8'hfc,4,ok);
+    if(!ok) return;
+    sdr_checked_byte(cmd,1,1,mismatch);
+    if(!mismatch) sdr_checked_byte(subcommand,1,1,mismatch);
+    if(!mismatch && !broadcast) begin
+      checked_sdr_header({address,rd},target_ack,mismatch);
+      ok=target_ack===0;
     end
-    tick(); scl=1; tick(); tbit=sda_in; sda_out=0; sda_oe=1; tick(); scl=0;
-    ok=!$isunknown(response) && tbit===0; value=response;
-  end else if(ok) begin
-    for(int i=7;i>=0;i--) sdr(value[i],1);
-    sdr(~^value,1);
+    if(!mismatch && ok && rd) begin
+      logic [7:0] bytes_q[$];
+      int unsigned read_status;
+      read_sdr_ccc_response(1,1,bytes_q,read_status,null,0);
+      mismatch=read_status==SDR_CE1_STATUS;
+      ok=!read_status;
+      if(ok) value=bytes_q[0];
+    end else if(!mismatch && ok) sdr_checked_byte(value,1,1,mismatch);
+    stop_bus();
+    if(!mismatch) return;
+    ok=0;
+    if(rst_n!==1 || observed_scl!==1 || sda_in!==1) return;
   end
-  stop_bus();
 endtask
 
 task automatic set_endxfer(input bit broadcast,input bit[6:0] address,
@@ -1686,16 +1728,19 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
       int size,high_bit;
       int unsigned read_status;
       logic [7:0] bytes_q[$];
+      bit mismatch;
       if(codes[i]!=6) continue;
       if(!prefix_active) begin
-        bit mismatch;
-        start_sdr_ccc(cmd,0,0,ack_level,mismatch);
+        repeat(2) begin
+          start_sdr_ccc(cmd,0,0,ack_level,mismatch);
+          if(!mismatch || rst_n!==1 || observed_scl!==1 || sda_in!==1) break;
+        end
         if(mismatch) begin status=SDR_CE1_STATUS; return; end
         if(ack_level!==0) begin status=ack_level===1?2:5; return; end
         prefix_active=1;
       end
-      header_level({targets[i],1'b1},ack_level);
-      if(ack_level!==0) begin
+      checked_sdr_header({targets[i],1'b1},ack_level,mismatch);
+      if(!mismatch && ack_level!==0) begin
         status=ack_level===1?2:5;
         codes[i]=status; live--;
         if(skip_nack && status==2) continue;
@@ -1703,8 +1748,8 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
       end
       size=c==0?6:1;
       high_bit=c==0?63:(c==1?15:7);
-      read_sdr_ccc_response(size,size,bytes_q,read_status,null,0);
-      if(read_status==4) begin
+      if(!mismatch) read_sdr_ccc_response(size,size,bytes_q,read_status,null,0);
+      if(mismatch || read_status inside {4,SDR_CE1_STATUS}) begin
         stop_bus();
         prefix_active=0;
         ccc_read_bytes(cmd,targets[i],size,size,bytes_q,read_status,0,0,0,null,0,0,0);
@@ -1842,33 +1887,44 @@ task automatic set_events(input bit enable_events,input bit [6:0] targets[$],
   fork begin
     fork
       begin
-        bit won,ack;
-        logic broadcast_ack;
-        bit [7:0] cmd;
-        int unsigned loss,rc;
-        logic [7:0] ignored[$];
-        resolve_header(8'hfc,observed_header,won,loss);
-        if(!won) begin
-          event_tail('0,'0,0,0,observed_header,ignored,rc);
-          status=rc==5?5:7;
-        end else begin
-          sample_sdr_header_ack(broadcast_ack);
-          ack=broadcast_ack===0;
-          status=ack?0:2;
-          if(ack) begin
-            cmd={targets.size()!=0,6'b0,!enable_events};
-            for(int j=7;j>=0;j--) sdr(cmd[j],1);
-            sdr(~^cmd,1);
-            foreach(masks[i]) begin
-              if(targets.size()) start_header({targets[i],1'b0},ack);
-              if(!ack) begin status=2; break; end
-              for(int j=7;j>=0;j--) sdr(masks[i][j],1);
-              sdr(~^masks[i],1);
-              completed++;
+        repeat(2) begin
+          bit won,ack,mismatch;
+          logic broadcast_ack;
+          bit [7:0] cmd;
+          int unsigned loss,rc;
+          logic [7:0] ignored[$];
+          resolve_header(8'hfc,observed_header,won,loss);
+          if(!won) begin
+            event_tail('0,'0,0,0,observed_header,ignored,rc);
+            status=rc==5?5:7;
+          end else begin
+            sample_sdr_header_ack(broadcast_ack);
+            ack=broadcast_ack===0;
+            status=ack?0:2;
+            if(ack) begin
+              cmd={targets.size()!=0,6'b0,!enable_events};
+              sdr_checked_byte(cmd,1,1,mismatch);
+              foreach(masks[i]) begin
+                logic target_ack;
+                if(mismatch) break;
+                if(i<completed) continue;
+                if(targets.size()) begin
+                  checked_sdr_header({targets[i],1'b0},target_ack,mismatch);
+                  if(mismatch) break;
+                  ack=target_ack===0;
+                end
+                if(!ack) begin status=2; break; end
+                sdr_checked_byte(masks[i],1,1,mismatch);
+                if(mismatch) break;
+                completed++;
+              end
             end
+            if(broadcast_ack!==0) finish_broadcast_nack(broadcast_ack);
+            else stop_bus();
           end
-          if(broadcast_ack!==0) finish_broadcast_nack(broadcast_ack);
-          else stop_bus();
+          if(!mismatch) break;
+          status=SDR_CE1_STATUS;
+          if(rst_n!==1 || observed_scl!==1 || sda_in!==1) break;
         end
         done=1;
       end

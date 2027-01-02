@@ -99,21 +99,25 @@ task automatic write_mlane_bytes(input bit broadcast,input address_t address,
   if((!broadcast && !legal_da(address)) || (shared_handoff && !controller_role_active)) return;
   if(rst_n!==1) begin status=6; return; end
   if(observed_scl!==1 || sda_in!==1) begin status=3; return; end
-  retry_header(8'hfc,4,broadcast_ack);
-  if(!broadcast_ack) begin status=11; return; end
   opcode=broadcast?MLANE_BCAST:MLANE_DIRECT;
-  for(int j=7;j>=0;j--) sdr(opcode[j],1);
-  sdr(~^opcode,1);
-  for(int j=7;j>=0;j--) sdr(selector[j],1);
-  sdr(~^selector,1);
-  ack=0;
-  if(!broadcast) header_level({address,1'b0},ack);
-  status=ack===0?0:(ack===1?2:5);
-  if(!status) foreach(bytes_q[i]) begin
-    for(int j=7;j>=0;j--) sdr(bytes_q[i][j],1);
-    sdr(~^bytes_q[i],1);
+  repeat(2) begin
+    bit mismatch;
+    retry_header(8'hfc,4,broadcast_ack);
+    if(!broadcast_ack) begin status=11; return; end
+    sdr_checked_byte(opcode,1,1,mismatch);
+    if(!mismatch) sdr_checked_byte(selector,1,1,mismatch);
+    ack=0;
+    if(!mismatch && !broadcast) checked_sdr_header({address,1'b0},ack,mismatch);
+    status=ack===0?0:(ack===1?2:5);
+    if(!mismatch && !status) foreach(bytes_q[i]) begin
+      sdr_checked_byte(bytes_q[i],1,1,mismatch);
+      if(mismatch) break;
+    end
+    stop_bus();
+    if(!mismatch) return;
+    status=SDR_CE1_STATUS;
+    if(rst_n!==1 || observed_scl!==1 || sda_in!==1) return;
   end
-  stop_bus();
 endtask
 
 task automatic reset_hdr_bt_lanes(input bit broadcast,input address_t address,
