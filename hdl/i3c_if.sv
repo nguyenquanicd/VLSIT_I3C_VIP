@@ -51,8 +51,38 @@ interface i3c_if(input logic clk, rst_n);
   modport peer(input scl, sda_out, sda_oe, output sda_in);
   task automatic tick(); @(negedge clk); endtask
   task automatic sample_edge(); @(posedge clk); endtask
+  bit ce1_monitor_enable=0;
+  localparam int unsigned SDR_CE1_STATUS=12;
+  longint unsigned ce1_errors=0;
+  always @(negedge rst_n) ce1_errors=0;
+
+  function automatic bit sdr_ce1_mismatch(input bit intended);
+    if(!ce1_monitor_enable || sda_in===intended) return 0;
+    ce1_errors++;
+    return 1;
+  endfunction
+
+  task automatic drive_sdr_bit(input bit value,push_pull,monitor_tx,output bit mismatch);
+    sda_out=value;
+    sda_oe=push_pull || !value;
+    tick(); scl=1; tick();
+    mismatch=monitor_tx && sdr_ce1_mismatch(value);
+    scl=0;
+  endtask
+
   task automatic sdr(input bit v,pp);
-    sda_out=v; sda_oe=pp || !v; tick(); scl=1; tick(); scl=0;
+    bit unused;
+    drive_sdr_bit(v,pp,0,unused);
+  endtask
+
+  task automatic sdr_checked_byte(input logic [7:0] value,input bit push_pull,with_parity,
+      output bit mismatch);
+    mismatch=0;
+    for(int bit_index=7;bit_index>=0;bit_index--) begin
+      drive_sdr_bit(value[bit_index],push_pull,1,mismatch);
+      if(mismatch) return;
+    end
+    if(with_parity) drive_sdr_bit(~^value,push_pull,1,mismatch);
   endtask
   task automatic idle();
     scl='0; sda_out='0; sda_oe='0; hdr_bt_sda_oe='0; scl=1; hdr_bt_clock_released=0;
@@ -64,6 +94,14 @@ interface i3c_if(input logic clk, rst_n);
     logic ack;
     result='0;
     if(sda_in!==1) $fatal(1,"I3C busy");
+    if(ce1_monitor_enable) begin
+      logic [31:0] words[$],responses[$];
+      int unsigned status;
+      words.push_back({24'b0,data});
+      transfer_block(int'(addr),0,0,words,{},responses,status);
+      if(status) $error("I3C write failed with status %0d",status);
+      return;
+    end
     sda_out=0; sda_oe=1; tick(); scl=0;
     for(int i=6;i>=0;i--) sdr(addr[i],0);
     sdr(0,0);

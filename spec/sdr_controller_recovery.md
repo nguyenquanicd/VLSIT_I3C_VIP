@@ -18,4 +18,14 @@ The recovery holds SCL low during four falling edges on SDA, then generates STOP
 
 Set `observe_sdr_controller_errors` on the passive monitor configuration to report CE2 recovery. The observation retains the failed broadcast header and reports `SDR_ERROR_CE2` with `SDR_RECOVERY_HDR_EXIT` after the recovery completes. The monitor clock must resolve the edge spacing.
 
+## CE1 transmit monitoring
+
+Set `ce1_monitor_enable` on the controller interface to compare intended SDR bits against resolved SDA while SCL is high. Checked paths include private and register transfers, the block interface, common CCC access, and ACK/NACK and termination during IBI reception. Arbitration and ENTDAA identity traffic use their normal resolution rules.
+
+The controller ends the attempt with STOP on the first mismatch. The block interface and common CCC services can retry once. Arbitrated private and register services retry within their existing attempt and cycle budgets. The IBI receive service can wait for one subsequent event within its original budget. A retry reissues the transaction from its address phase; writes the Target accepted before the mismatch may already have taken effect.
+
+`ce1_errors` counts detected mismatches. The status-bearing services return `SDR_CE1_STATUS` (12) when a mismatch remains their final error. The common CCC write interface returns an unsuccessful ACK result when it exhausts recovery. Checked transfers require `sda_in` to reflect the resolved bus.
+
+The catalog tracks remaining CE1 coverage in specialized SDR services, including target reset selection and controller handoff.
+
 Runtime qualification is deferred.
