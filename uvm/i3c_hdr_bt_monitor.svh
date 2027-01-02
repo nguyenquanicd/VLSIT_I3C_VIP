@@ -5,7 +5,7 @@ function void track_hdr_bt_groups(transfer_t item);
   if($isunknown(item.address)) return;
   address=item.address[6:0];
   tag_group(item,address);
-  if(item.read_en && item.observed_ccc inside {[8'h8d:8'h8f]} &&
+  if(item.read_en && item.observed_ccc inside {8'h8e,8'h8f} &&
      item.observed_defining===0 && legal_dynamic(address))
     track_identity_readback(item,item.observed_ccc,address);
   if(item.hdr_bt_status!=BT_OK || item.read_en || item.rejected || item.malformed) return;
@@ -118,7 +118,8 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
       else if(!hdr_header.read_en) begin
         opcode=hdr_header.command[7:0];
         defining_byte=hdr_header.command[15:8];
-        if(status==BT_OK && !overflow && opcode[7] && cursor==captured.size()) begin
+        if(i3c_topology_pkg::hdr_ccc_prohibited(opcode)) status=BT_FRAMING;
+        else if(status==BT_OK && !overflow && opcode[7] && cursor==captured.size()) begin
           direct_opcode=opcode; direct_defining=defining_byte;
         end
       end

@@ -74,6 +74,7 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
     format=common_hdr_bt_format(hdr_bt_dynamic_format);
     accepted=accepted && hdr_bt_ccc_enable && !header.ccc_continue &&
              !header.read_en && header.command[31:24]==0 &&
+             !hdr_ccc_prohibited(header.command[7:0]) &&
              (header.command[7:0]===SETXTIME_BCAST || header.command[23:16]==0);
   end else if(header.ccc_continue) begin
     accepted=accepted && addressed && hdr_bt_ccc_enable && !$isunknown(direct_ccc) &&

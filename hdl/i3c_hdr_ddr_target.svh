@@ -11,13 +11,14 @@ int unsigned hdr_ddr_bus_context_data_bytes[octet_t];
 
 function automatic bit register_hdr_ddr_ccc_write(input octet_t opcode,selector,
     input int unsigned bytes,input bit allow_group=0);
-  if(opcode==8'h1f || bytes>hdr_ddr_ccc_max_bytes) return 0;
+  if(opcode==8'h1f || hdr_ccc_prohibited(opcode) || bytes>hdr_ddr_ccc_max_bytes) return 0;
   hdr_ddr_ccc_writes[{opcode,selector}]='{bytes,allow_group};
   return 1;
 endfunction
 
 function automatic bit register_hdr_ddr_ccc_read(input octet_t opcode,selector,input payload_t data);
-  if(!opcode[7] || !data.size() || data.size()>hdr_ddr_ccc_max_bytes) return 0;
+  if(!opcode[7] || hdr_ccc_prohibited(opcode) || !data.size() || data.size()>hdr_ddr_ccc_max_bytes)
+    return 0;
   hdr_ddr_ccc_reads[{opcode,selector}]=data;
   return 1;
 endfunction
@@ -76,7 +77,7 @@ function automatic packet hdr_ddr_read_reply(input octet_t opcode,selector);
       reply.data.push_back(limit[7:0]);
       if(opcode==8'h8c && bcr[2]) reply.data.push_back(max_ibi_length);
     end
-    8'h8d,8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS: reply=read_target_information(opcode,selector);
+    8'h8e,8'h8f,GETSTATUS,GETMXDS,GETCAPS: reply=read_target_information(opcode,selector);
     default: ;
   endcase
   return reply;
@@ -241,7 +242,9 @@ task automatic receive_hdr_ddr_ccc_segment(input logic [19:0] cmd,
     notice.meta|=32'(opcode);
     notice.side.push_back(selector);
     notice.side.push_back(opcode==8'h1f?int'(DDR_CCC_END):int'(DDR_CCC_INDICATOR));
-    if(opcode==8'h1f) begin
+    if(hdr_ccc_prohibited(opcode)) begin
+      if(!notice.code) notice.code=2;
+    end else if(opcode==8'h1f) begin
       if(!notice.code && continuation && !selector && !bytes_q.size()) ccc_mode=0;
       else if(!notice.code) notice.code=2;
       length=0;

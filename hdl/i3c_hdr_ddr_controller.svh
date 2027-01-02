@@ -74,7 +74,7 @@ task automatic hdr_ddr_ccc_chain(input ddr_ccc_t commands[$],
   if(!commands.size() || !restart_ticks || !ddr_setup_ticks || !ddr_hold_ticks ||
      (!end_with_marker && following.size())) return;
   foreach(commands[i]) begin
-    if(commands[i].opcode==8'h1f) return;
+    if(commands[i].opcode==8'h1f || hdr_ccc_prohibited(commands[i].opcode)) return;
     if(commands[i].opcode[7]) begin
       if(!commands[i].endpoints.size() || commands[i].broadcast_data.size()) return;
     end else if(commands[i].endpoints.size()) return;
@@ -121,6 +121,12 @@ task automatic hdr_ddr_ccc_chain(input ddr_ccc_t commands[$],
       hdr_ddr_ccc_segment(endpoint.address,endpoint.read_en,endpoint.data,
                           endpoint.read_bytes,result.data,result.status);
       results.push_back(result);
+      if(result.status==6 && endpoint.read_en && hdr_ccc_retries_get(result.opcode)) begin
+        hdr_ddr_restart(restart_ticks);
+        hdr_ddr_ccc_segment(endpoint.address,1,endpoint.data,
+                            endpoint.read_bytes,result.data,result.status);
+        results.push_back(result);
+      end
       if(result.status==6) status=6;
       else if(result.status) begin
         status=result.status;

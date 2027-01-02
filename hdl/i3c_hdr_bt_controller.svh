@@ -404,6 +404,11 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
               bt_message_result_t result;
               if(i) hdr_bt_restart_bus(pattern_hold);
               execute_hdr_bt_message(messages[i],result);
+              if(result.status==BT_NACK && messages[i].header.ccc_continue &&
+                 messages[i].header.read_en && hdr_ccc_retries_get(group_opcode)) begin
+                hdr_bt_restart_bus(pattern_hold);
+                execute_hdr_bt_message(messages[i],result);
+              end
               results.push_back(result);
               status=result.status;
               if(hdr_bt_changes_groups(group_opcode,messages[i])) begin
@@ -633,25 +638,37 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     end
 endtask
 
-// Broadcast the roster and group definitions in one HDR session.
-// Read the same PID/BCR/DCR tuple as the SDR identity service, using HDR-BT CCCs.
+// GETPID is SDR-only. Read BCR and DCR in HDR-BT.
 task automatic hdr_bt_identity(input address_t address,input octet_t format,
     input int unsigned cycle_budget_per_ccc,input time pattern_hold,
     output logic [63:0] identity,output bt_status_t status);
   bt_ccc_endpoints_t endpoints;
   bt_message_results_t results;
+  logic [7:0] pid_bytes[$];
+  int unsigned pid_status;
   logic [63:0] received_identity;
   identity='x;
+  status=BT_BAD_ARGUMENT;
+  if(!legal_da(address) || group_members.exists(address) || !valid_hdr_bt_format(format) ||
+     !cycle_budget_per_ccc || pattern_hold<32ns || (shared_handoff && !controller_role_active)) return;
+  if(rst_n!==1) begin status=BT_RESET; return; end
+  ccc_read_bytes(8'h8d,address,6,6,pid_bytes,pid_status,0,0,1);
+  case(pid_status)
+    0: ;
+    2,11: begin status=BT_NACK; return; end
+    3: begin status=BT_BUS_BUSY; return; end
+    default: begin status=BT_FRAMING; return; end
+  endcase
+  for(int i=0;i<6;i++) received_identity[63-8*i-:8]=pid_bytes[i];
   endpoints.push_back('{address,format,16'h0000});
-  for(int opcode=8'h8d;opcode<=8'h8f;opcode++) begin
+  for(int opcode=8'h8e;opcode<=8'h8f;opcode++) begin
     hdr_bt_ccc(octet_t'(opcode),format,endpoints,{},cycle_budget_per_ccc,pattern_hold,results,status);
     if(status!=BT_OK) return;
-    if(results.size()!=2 || results[1].read_bytes.size()!=((opcode==8'h8d)?6:1)) begin
+    if(results.size()!=2 || results[1].read_bytes.size()!=1) begin
       status=BT_FRAMING;
       return;
     end
     case(opcode)
-      8'h8d: for(int i=0;i<6;i++) received_identity[63-8*i-:8]=results[1].read_bytes[i];
       8'h8e: received_identity[15:8]=results[1].read_bytes[0];
       8'h8f: received_identity[7:0]=results[1].read_bytes[0];
     endcase

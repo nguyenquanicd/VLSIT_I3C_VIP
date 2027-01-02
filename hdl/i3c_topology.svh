@@ -10,6 +10,14 @@ package i3c_topology_pkg;
   typedef bit [6:0] address_t;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
+  function automatic bit hdr_ccc_prohibited(input logic [7:0] opcode);
+    return opcode inside {8'h06,8'h07,8'h0b,[8'h20:8'h27],8'h29,
+                          [8'h86:8'h88],8'h8d,8'h91};
+  endfunction
+
+  function automatic bit hdr_ccc_retries_get(input octet_t opcode);
+    return opcode inside {8'h8b,8'h8c,8'h8e,8'h8f,8'h90,8'h94,8'h95,8'h99};
+  endfunction
   typedef struct {
     address_t address;
     bit read_en;

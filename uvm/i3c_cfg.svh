@@ -6,6 +6,7 @@ class i3c_cfg extends uvm_object;
   bit decode_hdr_bt=0;
   bit [7:0] hdr_bt_bus_format=0;
   int unsigned hdr_bt_max_edges=65536;
+  time hdr_ddr_boundary_min_hold=0;
   int unsigned max_cycles=200000;
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;

@@ -7,6 +7,7 @@ class i3c_transfer extends uvm_sequence_item;
   longint unsigned start_cycle;
   logic [31:0] words[$];
   bit hdr,hdr_bt;
+  i3c_topology_pkg::ddr_phase_t hdr_ddr_phase=i3c_topology_pkg::DDR_PRIVATE;
   bt_status_t hdr_bt_status;
   logic [7:0] hdr_bt_format;
   logic [31:0] hdr_bt_command;
@@ -36,6 +37,28 @@ class i3c_transfer extends uvm_sequence_item;
   logic [6:0] assigned_group;
   logic [63:0] target_identity;
   logic [7:0] observed_ccc,observed_defining;
+  function bit get_hdr_ddr_ccc_payload(output logic [7:0] payload[$],input int expected_bytes=-1);
+    int first,wire_bytes;
+    payload.delete();
+    if(!hdr || hdr_bt || hdr_ddr_phase==i3c_topology_pkg::DDR_PRIVATE ||
+       aborted_by_reset || malformed || rejected || terminated || !has_crc) return 0;
+    first=hdr_ddr_phase==i3c_topology_pkg::DDR_CCC_SELECTOR?0:1;
+    if(words.size()<first) return 0;
+    wire_bytes=2*(words.size()-first);
+    if(expected_bytes>=0) begin
+      if(hdr_ddr_phase==i3c_topology_pkg::DDR_CCC_SELECTOR && !read_en && expected_bytes==0) begin
+        if(wire_bytes!=2 || words[0][15:0]!==16'h0000) return 0;
+      end else begin
+        if(wire_bytes!=expected_bytes+expected_bytes%2) return 0;
+        if(expected_bytes%2 && words[$][7:0]!==8'h00) return 0;
+      end
+    end
+    for(int i=first;i<words.size();i++) begin
+      if(expected_bytes<0 || payload.size()<expected_bytes) payload.push_back(words[i][15:8]);
+      if(expected_bytes<0 || payload.size()<expected_bytes) payload.push_back(words[i][7:0]);
+    end
+    return 1;
+  endfunction
   function bit is_setaasa();
     return !hdr && !hdr_bt && !aborted_by_reset && !malformed &&
            header===8'hfc && header_ack===1 && words.size()==1 && ninth.size()==1 &&
@@ -48,6 +71,14 @@ class i3c_transfer extends uvm_sequence_item;
                                input int unsigned hdr_context_data_count=0);
     bus_context='x;
     context_data.delete();
+    if(hdr && !hdr_bt && observed_ccc===i3c_topology_pkg::SETBUSCON &&
+       header===8'hfc && header_ack===1) begin
+      logic [7:0] payload[$];
+      if(!get_hdr_ddr_ccc_payload(payload,hdr_context_data_count+1)) return 0;
+      bus_context=payload[0];
+      for(int i=1;i<payload.size();i++) context_data.push_back(payload[i]);
+      return 1;
+    end
     if(aborted_by_reset || malformed || header!==8'hfc || header_ack!==1 ||
        observed_ccc!==i3c_topology_pkg::SETBUSCON || words.size()<2) return 0;
     if(hdr_bt) begin
@@ -318,6 +349,7 @@ class i3c_transfer extends uvm_sequence_item;
     assigned_group=source.assigned_group;
     words=source.words;
     hdr=source.hdr; hdr_bt=source.hdr_bt;
+    hdr_ddr_phase=source.hdr_ddr_phase;
     hdr_bt_status=source.hdr_bt_status; hdr_bt_format=source.hdr_bt_format;
     hdr_bt_command=source.hdr_bt_command; hdr_bt_crc32=source.hdr_bt_crc32;
     hdr_bt_target_clock=source.hdr_bt_target_clock;
@@ -353,6 +385,7 @@ class i3c_transfer extends uvm_sequence_item;
        assigned_group!==other.assigned_group) return 0;
     if(words!==other.words) return 0;
     if(hdr!==other.hdr || hdr_bt!=other.hdr_bt) return 0;
+    if(hdr_ddr_phase!=other.hdr_ddr_phase) return 0;
     if(hdr_bt && (hdr_bt_status!=other.hdr_bt_status || hdr_bt_format!==other.hdr_bt_format ||
        hdr_bt_command!==other.hdr_bt_command || hdr_bt_crc32!=other.hdr_bt_crc32 ||
        hdr_bt_target_clock!=other.hdr_bt_target_clock ||
@@ -405,6 +438,9 @@ class i3c_transfer extends uvm_sequence_item;
     if(hdr_bt)
       text={text,$sformatf(" hdr_bt status=%s format=%h command=%h",
                           hdr_bt_status.name(),hdr_bt_format,hdr_bt_command)};
+    if(hdr && !hdr_bt)
+      text={text,$sformatf(" hdr_ddr phase=%s ccc=%h defining=%h",
+                          hdr_ddr_phase.name(),observed_ccc,observed_defining)};
     if(group_addressed)
       text={text,$sformatf(" group_members=%032h",observed_group_members)};
     if(!$isunknown(assigned_group))
@@ -423,6 +459,11 @@ class i3c_transfer extends uvm_sequence_item;
     recorder.record_field("start_cycle",start_cycle,$bits(start_cycle),UVM_HEX);
     foreach(words[i]) recorder.record_field($sformatf("words[%0d]",i),words[i],$bits(words[i]),UVM_HEX);
     recorder.record_field("hdr",hdr,$bits(hdr),UVM_HEX);
+    if(hdr && !hdr_bt) begin
+      recorder.record_string("hdr_ddr_phase",hdr_ddr_phase.name());
+      recorder.record_field("observed_ccc",observed_ccc,8,UVM_HEX);
+      recorder.record_field("observed_defining",observed_defining,8,UVM_HEX);
+    end
     recorder.record_field("command",command,$bits(command),UVM_HEX);
     foreach(preambles[i]) recorder.record_field($sformatf("preambles[%0d]",i),preambles[i],$bits(preambles[i]),UVM_HEX);
     foreach(parity[i]) recorder.record_field($sformatf("parity[%0d]",i),parity[i],$bits(parity[i]),UVM_HEX);
@@ -539,20 +580,29 @@ class i3c_monitor extends uvm_monitor;
   endfunction
   function void track_identity_readback(transfer_t item,logic [7:0] cmd,da_t addr);
     binding_t entry;
+    logic [7:0] bytes_q[$];
     int n;
     n=(cmd==8'h8d) ? 6 : 1;
     if(cmd==8'h8d) begin parts.delete(addr); readback.delete(addr); end
-    if(item.malformed || item.header_ack!==1 || item.words.size()!=n) return;
-    if(item.hdr_bt) begin
-      if(item.hdr_bt_status!=BT_OK || item.terminated || !item.has_crc) return;
-    end else if(item.ninth.size()!=n) return;
-    foreach(item.words[i])
-      if($isunknown(item.words[i][7:0]) || (!item.hdr_bt && item.ninth[i]!==(i+1<n))) return;
+    if(item.malformed || item.header_ack!==1) return;
+    if(item.hdr_ddr_phase==i3c_topology_pkg::DDR_CCC_SELECTOR) begin
+      if(!item.get_hdr_ddr_ccc_payload(bytes_q,n)) return;
+    end else begin
+      if(item.words.size()!=n) return;
+      if(item.hdr_bt) begin
+        if(item.hdr_bt_status!=BT_OK || item.terminated || !item.has_crc) return;
+      end else if(item.ninth.size()!=n) return;
+      foreach(item.words[i]) begin
+        if(!item.hdr_bt && item.ninth[i]!==(i+1<n)) return;
+        bytes_q.push_back(item.words[i][7:0]);
+      end
+    end
+    foreach(bytes_q[i]) if($isunknown(bytes_q[i])) return;
     if(!parts.exists(addr)) begin parts[addr]=0; readback[addr]='x; end
     case(cmd)
-      8'h8d: for(int j=0;j<6;j++) readback[addr][63-8*j-:8]=item.words[j][7:0];
-      8'h8e: readback[addr][15:8]=item.words[0][7:0];
-      8'h8f: readback[addr][7:0]=item.words[0][7:0];
+      8'h8d: for(int j=0;j<6;j++) readback[addr][63-8*j-:8]=bytes_q[j];
+      8'h8e: readback[addr][15:8]=bytes_q[0];
+      8'h8f: readback[addr][7:0]=bytes_q[0];
     endcase
     parts[addr][cmd-8'h8d]=1;
     if(&parts[addr]) begin
@@ -572,7 +622,8 @@ class i3c_monitor extends uvm_monitor;
     if(item.aborted_by_reset || item.target_reset_pattern) return;
     if(item.hdr_bt) begin track_hdr_bt_groups(item); return; end
     if(item.hdr) begin
-      if(!$isunknown(item.address)) tag_group(item,item.address[6:0]);
+      if(item.hdr_ddr_phase!=i3c_topology_pkg::DDR_PRIVATE) track_hdr_ddr_ccc(item);
+      else if(!$isunknown(item.address)) tag_group(item,item.address[6:0]);
       return;
     end
     cmd=pending_ccc; selector=pending_defining; pending_ccc='x; pending_defining='x;
@@ -785,6 +836,7 @@ class i3c_monitor extends uvm_monitor;
     fork
       collect_samples();
       watch_target_reset();
+      watch_hdr_ddr();
       if(cfg.decode_hdr_bt) watch_hdr_bt();
     join
   endtask
@@ -822,6 +874,9 @@ class i3c_monitor extends uvm_monitor;
   bit in_daa;
   int identity_bits;
   bit entering_hdr,ddr_mode,entering_bt,bt_mode;
+  bit ddr_restart_pulse,ddr_ccc_mode,ddr_direct_valid;
+  logic [7:0] ddr_ccc_opcode,ddr_ccc_selector;
+  realtime ddr_last_transition;
   logic [19:0] symbol;
   int symbol_bits,exit_drops;
   function void flush_decoder();
@@ -831,65 +886,13 @@ class i3c_monitor extends uvm_monitor;
 
   function void flush_frame_decoder();
     entering_hdr=0; ddr_mode=0; entering_bt=0; bt_mode=0; symbol_bits=0; exit_drops=0;
+    ddr_restart_pulse=0; ddr_ccc_mode=0; ddr_direct_valid=0;
+    ddr_ccc_opcode='x; ddr_ccc_selector='x;
     in_daa=0; identity_bits=0; frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction
 
   logic [4:0] running_crc;
-  function void consume_symbol(logic [17:0] body);
-    logic feedback;
-    if($isunknown(body) || body[1:0]!=={^(body[17:2]&16'haaaa),~^(body[17:2]&16'h5555)}) begin
-      frame.malformed=1; frame.reason="HDR DDR parity";
-    end
-    for(int k=17;k>=2;k--) begin
-      feedback=running_crc[4]^body[k];
-      running_crc={running_crc[3:0],1'b0}^(feedback?5'h05:5'h00);
-    end
-  endfunction
-  function void decode_ddr(i3c_sample p);
-    bit changed;
-    changed=p.scl!==last_scl;
-    if(p.scl===0 && last_scl===0 && last_sda===1 && p.sda_in===0) exit_drops++;
-    if(changed) exit_drops=0;
-    last_scl=p.scl; last_sda=p.sda_in;
-    if(exit_drops>=4) begin
-      if(frame!=null) begin
-        if(!frame.terminated && !frame.rejected && !frame.has_crc) frame.malformed=1;
-        publish(frame);
-      end
-      pending_ccc='x; pending_defining='x;
-      clear_reset_selection();
-      flush_frame_decoder(); last_scl=0; last_sda=0; return;
-    end
-    if(!changed || frame==null || frame.has_crc || frame.rejected) return;
-    symbol[19-symbol_bits]=p.sda_in; symbol_bits++;
-    if(!octets) begin
-      if(symbol_bits==20) begin
-        frame.command=symbol[17:2]; frame.address=symbol[9:3];
-        frame.read_en=symbol[17]; frame.preambles.push_back(symbol[19:18]);
-        frame.parity.push_back(symbol[1:0]); frame.malformed=symbol[19:18]!==1;
-        running_crc=31; consume_symbol(symbol[17:0]);
-          octets=1; symbol_bits=0;
-      end
-      return;
-    end
-    if(symbol_bits==2) begin
-      frame.preambles.push_back(symbol[19:18]);
-      if(octets==1 && symbol[19:18]==3) frame.rejected=1;
-      if(octets>1 && symbol[19:18]==2) frame.terminated=1;
-    end
-    if(symbol_bits==12 && (symbol[19:18]==1 || frame.terminated)) begin
-      frame.has_crc=1; frame.token=symbol[17:14]; frame.crc=symbol[13:9];
-        if(symbol[17:8]!=={4'hc,running_crc,1'b1}) begin
-          frame.malformed=1; frame.reason="HDR DDR CRC trailer";
-        end
-      return;
-    end
-    if(symbol_bits==20) begin
-      consume_symbol(symbol[17:0]);
-        frame.words.push_back(symbol[17:2]); frame.parity.push_back(symbol[1:0]);
-      octets++; symbol_bits=0;
-    end
-  endfunction
+  `include "i3c_hdr_ddr_monitor.svh"
   bit [1:0] observed_reset_suffix;
   time observed_reset_started;
 
@@ -991,12 +994,13 @@ class i3c_monitor extends uvm_monitor;
       last_scl=0; last_sda=p.sda_in;
       return;
     end
-    if(ddr_mode) begin decode_ddr(p); return; end
+    if(ddr_mode) return;
     if(entering_hdr && p.scl===0) begin
       publish(frame);
-      frame=begin_transfer("hdr_ddr"); frame.hdr=1;
-      entering_hdr=0; ddr_mode=1; symbol_bits=0; octets=0;
-      last_scl=0; last_sda=p.sda_in; return;
+      start_ddr_frame(0);
+      entering_hdr=0;
+      last_scl=0; last_sda=p.sda_in; ddr_last_transition=$realtime;
+      ddr_mode=1; return;
     end
     value=p.sda_in;
     rise=last_scl===0 && p.scl===1;

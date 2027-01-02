@@ -8,7 +8,7 @@ The controller sends the broadcast-address Indicator, command and Defining Byte 
 
 The next CCC in the queue starts with HDR Restart and a new Indicator. With `end_with_marker=0`, the last CCC ends with HDR Exit. With `end_with_marker=1`, the controller sends the CRC-protected `1f00h` end marker, then exits or sends the supplied `following` private transactions. Set each private transaction's flow-control flags to the settings already negotiated with its target. Choose `restart_ticks` in reference-clock periods to meet the bus timing requirements.
 
-Results include the phase, address, opcode, direction, status and read data. A Selector NACK records status 6 and leaves the remaining Selectors eligible to run. Other segment errors end the chain. The aggregate status is zero only if all attempted phases succeed. The byte result is populated for successful reads.
+Results include the phase, address, opcode, direction, status and read data. The controller retries a standard GET command once after a Selector NACK and reports both attempts. A final Selector NACK records status 6 and leaves the remaining Selectors eligible to run. Other segment errors end the chain. Successful reads return the logical bytes.
 
 ~~~systemverilog
 import i3c_topology_pkg::*;
@@ -20,9 +20,9 @@ ddr_private_t following[$];
 ddr_ccc_result_t results[$];
 int unsigned status;
 
-// Direct GETPID from a target with HDR-DDR CCC support.
-endpoint = '{address: 7'h24, read_en: 1, data: {}, read_bytes: 6};
-command = '{opcode: 8'h8d, defining_byte: 0, broadcast_data: {}, endpoints: {}};
+// Direct GETBCR from a target with HDR-DDR CCC support.
+endpoint = '{address: 7'h24, read_en: 1, data: {}, read_bytes: 1};
+command = '{opcode: 8'h8e, defining_byte: 0, broadcast_data: {}, endpoints: {}};
 command.endpoints.push_back(endpoint);
 commands.push_back(command);
 controller.hdr_ddr_ccc_chain(commands, 0, following, 2, results, status);
@@ -36,4 +36,12 @@ The built-in dispatch uses the same target state as SDR for event enables, activ
 
 Use `register_hdr_ddr_ccc_write` for a bench-defined fixed-length command and `register_hdr_ddr_ccc_read` for its repeated read response. Register only commands allowed in HDR-DDR and supported in SDR by the bench's target profile. A custom registration for an opcode and Defining Byte takes precedence over built-in dispatch for that direction. The write registration can enable group addressing. Set `hdr_ddr_ccc_max_bytes` to bound the logical payload.
 
-The responder request mailbox reports HDR-DDR CCCs with `meta[31:8]` equal to `24'h200001`, the opcode in `meta[7:0]`, the on-wire Command Word in `id[15:0]`, and the Defining Byte and phase in `side[0]` and `side[1]`. Successful requests carry logical bytes with padding removed. Passive monitor decoding and runtime qualification are pending.
+The responder request mailbox reports HDR-DDR CCCs with `meta[31:8]` equal to `24'h200001`, the opcode in `meta[7:0]`, the on-wire Command Word in `id[15:0]`, and the Defining Byte and phase in `side[0]` and `side[1]`. Successful requests carry logical bytes with padding removed.
+
+## Passive monitor
+
+After the SDR sampler detects ENTHDR0, the UVM monitor observes both SCL edges and separates segments at HDR Restart and Exit. It reports `hdr_ddr_phase`, `observed_ccc`, `observed_defining`, ACK/NACK, termination, parity and CRC. A valid Direct Indicator supplies the opcode and Defining Byte for subsequent Selectors. A valid end marker returns the decoder to private HDR-DDR while staying in the session.
+
+`words` retains the 16-bit wire Data Words. Call `get_hdr_ddr_ccc_payload` to skip the Indicator's command word and retrieve payload bytes from a complete successful segment. Pass the expected logical byte count to validate and remove padding. With `track_addresses` enabled, the monitor also uses successful group, topology and identity CCC observations to update its inventory. Set `hdr_ddr_boundary_min_hold` on the monitor configuration to filter shorter boundary candidates if needed.
+
+Use SDR for GETPID and other CCCs prohibited in HDR mode. Runtime qualification is deferred. Built-in MLANE CCC dispatch across HDR modes remains open.
