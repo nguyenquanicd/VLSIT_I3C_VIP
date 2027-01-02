@@ -6,6 +6,8 @@ class i3c_transfer extends uvm_sequence_item;
   bit aborted_by_reset,malformed;
   bit dead_bus_candidate;
   realtime dead_bus_wait_ns;
+  i3c_topology_pkg::sdr_target_error_t sdr_error=i3c_topology_pkg::SDR_ERROR_NONE;
+  i3c_topology_pkg::sdr_recovery_t sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_NONE;
   longint unsigned start_cycle;
   logic [31:0] words[$];
   bit hdr,hdr_bt;
@@ -341,6 +343,8 @@ class i3c_transfer extends uvm_sequence_item;
     malformed=source.malformed;
     dead_bus_candidate=source.dead_bus_candidate;
     dead_bus_wait_ns=source.dead_bus_wait_ns;
+    sdr_error=source.sdr_error;
+    sdr_recovery=source.sdr_recovery;
     start_cycle=source.start_cycle;
     target_identity=source.target_identity; identity_confirmed=source.identity_confirmed;
     observed_ccc=source.observed_ccc; observed_defining=source.observed_defining;
@@ -389,6 +393,7 @@ class i3c_transfer extends uvm_sequence_item;
        assigned_group!==other.assigned_group) return 0;
     if(dead_bus_candidate!=other.dead_bus_candidate ||
        dead_bus_wait_ns!=other.dead_bus_wait_ns) return 0;
+    if(sdr_error!=other.sdr_error || sdr_recovery!=other.sdr_recovery) return 0;
     if(words!==other.words) return 0;
     if(hdr!==other.hdr || hdr_bt!=other.hdr_bt) return 0;
     if(hdr_ddr_phase!=other.hdr_ddr_phase) return 0;
@@ -455,6 +460,8 @@ class i3c_transfer extends uvm_sequence_item;
       text={text,$sformatf(" reset_invalidated=%032h",reset_targets)};
     if(dead_bus_candidate)
       text={text,$sformatf(" dead_bus_wait_ns=%0.3f",dead_bus_wait_ns)};
+    if(sdr_error!=i3c_topology_pkg::SDR_ERROR_NONE)
+      text={text,$sformatf(" sdr_error=%s sdr_recovery=%s",sdr_error.name(),sdr_recovery.name())};
     text={text," ",reason};
     return text;
   endfunction
@@ -496,6 +503,10 @@ class i3c_transfer extends uvm_sequence_item;
     if(dead_bus_candidate) begin
       recorder.record_field("dead_bus_candidate",1,1,UVM_BIN);
       recorder.record_string("dead_bus_wait_ns",$sformatf("%0.3f",dead_bus_wait_ns));
+    end
+    if(sdr_error!=i3c_topology_pkg::SDR_ERROR_NONE) begin
+      recorder.record_string("sdr_error",sdr_error.name());
+      recorder.record_string("sdr_recovery",sdr_recovery.name());
     end
     recorder.record_field("reset_targets",reset_targets,$bits(reset_targets),UVM_HEX);
     if(hdr_bt) begin
@@ -631,7 +642,8 @@ class i3c_monitor extends uvm_monitor;
     logic [7:0] cmd,selector;
     da_t addr,dest;
     binding_t entry;
-    if(item.aborted_by_reset || item.target_reset_pattern || item.dead_bus_candidate) return;
+    if(item.aborted_by_reset || item.target_reset_pattern || item.dead_bus_candidate ||
+       item.sdr_error!=i3c_topology_pkg::SDR_ERROR_NONE) return;
     if(item.hdr_bt) begin track_hdr_bt_groups(item); return; end
     if(item.hdr) begin
       if(item.hdr_ddr_phase!=i3c_topology_pkg::DDR_PRIVATE) track_hdr_ddr_ccc(item);
@@ -858,7 +870,7 @@ class i3c_monitor extends uvm_monitor;
     forever begin
       realtime requested_at;
       @(negedge cfg.vif.sda_in);
-      if(cfg.vif.rst_n!==1 || ddr_mode || bt_mode ||
+      if(cfg.vif.rst_n!==1 || ddr_mode || bt_mode || sdr_error_detector!=null ||
          cfg.vif.observed_scl!==1 || cfg.vif.sda_in!==0) continue;
       requested_at=$realtime;
       wait(cfg.vif.observed_scl!==1 || cfg.vif.sda_in!==0 || cfg.vif.rst_n!==1);
@@ -884,7 +896,7 @@ class i3c_monitor extends uvm_monitor;
         in_reset=1; continue;
       end
       in_reset=0;
-      if(cfg.decode_limit && active_items.size() &&
+      if(cfg.decode_limit && active_items.size() && sdr_error_detector==null &&
          cycle_count-active_items[0].start_cycle>=cfg.decode_limit)
         terminate_partial(0,"timeout");
       pkt=i3c_sample::type_id::create("pkt");
@@ -905,6 +917,8 @@ class i3c_monitor extends uvm_monitor;
   bit prior_ten;
   int count,octets,segment;
   bit in_daa;
+  bit observed_entdaa_session;
+  i3c_topology_pkg::sdr_exit_detector sdr_error_detector;
   int identity_bits;
   bit entering_hdr,ddr_mode,entering_bt,bt_mode;
   bit ddr_restart_pulse,ddr_ccc_mode,ddr_direct_valid;
@@ -921,6 +935,7 @@ class i3c_monitor extends uvm_monitor;
     entering_hdr=0; ddr_mode=0; entering_bt=0; bt_mode=0; symbol_bits=0; exit_drops=0;
     ddr_restart_pulse=0; ddr_ccc_mode=0; ddr_direct_valid=0;
     ddr_ccc_opcode='x; ddr_ccc_selector='x;
+    observed_entdaa_session=0; sdr_error_detector=null;
     in_daa=0; identity_bits=0; frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction
 
@@ -1005,11 +1020,33 @@ class i3c_monitor extends uvm_monitor;
 
   `include "i3c_hdr_bt_monitor.svh"
 
+  function void start_sdr_error(input i3c_topology_pkg::sdr_target_error_t fault,input i3c_sample p);
+    frame.sdr_error=fault;
+    frame.malformed=1;
+    frame.reason=fault.name();
+    sdr_error_detector=new(p.scl,p.sda_in,$realtime);
+  endfunction
+
   function void decode_step(i3c_sample p);
 
     bit start_seen,stop_seen,rise;
     logic value;
     if(observed_reset_suffix) return;
+    if(sdr_error_detector!=null) begin
+      if(sdr_error_detector.observe(p.scl,p.sda_in,$realtime,cfg.sdr_hdr_exit_min_hold))
+        frame.sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_HDR_EXIT;
+      else if(cfg.sdr_idle_recovery_enable && p.scl===1 && p.sda_in===1 &&
+              $realtime-sdr_error_detector.last_edge>60us)
+        frame.sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_IDLE;
+      if(frame.sdr_recovery!=i3c_topology_pkg::SDR_RECOVERY_NONE) begin
+        publish(frame);
+        pending_ccc='x;
+        pending_defining='x;
+        clear_reset_selection();
+        flush_frame_decoder();
+      end
+      return;
+    end
     if(bt_mode) begin
       if(cfg.decode_hdr_bt) return;
       if(p.scl!==last_scl) exit_drops=0;
@@ -1063,7 +1100,7 @@ class i3c_monitor extends uvm_monitor;
       if(stop_seen) begin
         clear_reset_selection();
         pending_ccc='x; pending_defining='x;
-        in_daa=0; prior_ten=0; segment=0;
+        in_daa=0; observed_entdaa_session=0; prior_ten=0; segment=0;
         return;
       end
       frame=begin_transfer("segment"); frame.segment=segment;
@@ -1085,13 +1122,26 @@ class i3c_monitor extends uvm_monitor;
       frame.address=shift[7:1];
       frame.ten_bit=0;
       if(frame.ten_bit && shift[0] && prior_ten) frame.address=prior_address;
+      if(cfg.observe_sdr_target_errors && !observed_entdaa_session &&
+         i3c_topology_pkg::te0_header(shift)) begin
+        start_sdr_error(i3c_topology_pkg::SDR_ERROR_TE0,p);
+        return;
+      end
     end else if(octets==1 && frame.ten_bit && !frame.read_en) begin
       frame.address={frame.header[2:1],shift}; frame.header_ack&=!value;
     end else begin
       frame.words.push_back(shift); frame.ninth.push_back(value);
       if(octets==1) frame.sdr_first_t_ns=$realtime;
-      if(frame.header==8'hfc && octets==1 && frame.header_ack===1 &&
-         shift===8'h07 && value===~^shift) in_daa=1;
+      if(frame.header==8'hfc && octets==1 && frame.header_ack===1) begin
+        if(cfg.observe_sdr_target_errors && ($isunknown(shift) || value!==~^shift)) begin
+          start_sdr_error(i3c_topology_pkg::SDR_ERROR_TE1,p);
+          return;
+        end
+        if(shift===8'h07 && value===~^shift) begin
+          in_daa=1;
+          observed_entdaa_session=1;
+        end
+      end
       if(in_daa && frame.header==8'hfd && octets==1 && (^shift)!==1) begin
         frame.malformed=1; frame.reason="ENTDAA address parity";
       end

@@ -14,6 +14,46 @@ package i3c_topology_pkg;
     DBR_TAKEN, DBR_BAD_ARGUMENT, DBR_NO_START, DBR_CLOCKED,
     DBR_LOST, DBR_BUS_INVALID, DBR_RESET
   } dbr_status_t;
+  typedef enum {SDR_ERROR_NONE, SDR_ERROR_TE0, SDR_ERROR_TE1} sdr_target_error_t;
+  typedef enum {SDR_RECOVERY_NONE, SDR_RECOVERY_HDR_EXIT, SDR_RECOVERY_IDLE} sdr_recovery_t;
+
+  function automatic bit te0_header(input logic [7:0] header);
+    return header inside {8'h7c,8'hbc,8'hdc,8'hec,8'hf4,8'hf8,8'hfd,8'hfe};
+  endfunction
+
+  class sdr_exit_detector;
+    logic previous_scl,previous_sda;
+    realtime last_edge;
+    int unsigned falls;
+    bit stop_ready;
+    function new(input logic scl,sda,input realtime now);
+      previous_scl=scl;
+      previous_sda=sda;
+      last_edge=now;
+      falls=0;
+      stop_ready=0;
+    endfunction
+    function bit observe(input logic scl,sda,input realtime now,input time min_hold);
+      bit exit_done;
+      if(scl===previous_scl && sda===previous_sda) return 0;
+      if($isunknown({scl,sda,previous_scl,previous_sda}) || now-last_edge<min_hold) begin
+        falls=0;
+        stop_ready=0;
+      end else if(scl!=previous_scl) begin
+        stop_ready=scl && !sda && falls==4;
+        falls=0;
+      end else if(!scl) begin
+        if(!sda) falls++;
+      end else begin
+        exit_done=stop_ready && sda;
+        stop_ready=0;
+      end
+      previous_scl=scl;
+      previous_sda=sda;
+      last_edge=now;
+      return exit_done;
+    endfunction
+  endclass
   function automatic bit hdr_ccc_prohibited(input logic [7:0] opcode);
     return opcode inside {8'h06,8'h07,8'h0b,[8'h20:8'h27],8'h29,
                           [8'h86:8'h88],8'h8d,8'h91};

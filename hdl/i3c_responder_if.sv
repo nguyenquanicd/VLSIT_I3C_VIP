@@ -12,6 +12,8 @@ package i3c_responder_pkg;
     int unsigned count;
     i3c_hdr_bt_pkg::bt_block_delays_t hdr_bt_block_delays;
     logic [31:0] data[$],mask[$],side[$];
+    i3c_topology_pkg::sdr_target_error_t sdr_error=i3c_topology_pkg::SDR_ERROR_NONE;
+    i3c_topology_pkg::sdr_recovery_t sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_NONE;
     function logic [31:0] word(int unsigned i);
       return i<data.size()?data[i]:0;
     endfunction
@@ -714,6 +716,75 @@ endfunction
   task automatic idle();
     hdr_bt_sda_oe=0; hdr_bt_scl_oe=0;
     sda_out=0; sda_oe=0; direct_pending=0;
+    sdr_recovery_active=0;
+  endtask
+
+  bit sdr_idle_recovery_enable;
+  time sdr_hdr_exit_min_hold=0;
+  bit sdr_recovery_active,sdr_entdaa_session;
+  logic sdr_previous_scl,sdr_previous_sda;
+
+  always @(scl or sda or negedge rst_n) begin
+    if(rst_n!==1 || (sdr_previous_scl===1 && scl===1 && sdr_previous_sda===0 && sda===1))
+      sdr_entdaa_session=0;
+    sdr_previous_scl=scl;
+    sdr_previous_sda=sda;
+  end
+
+  task automatic recover_sdr_target(input packet notice,input sdr_target_error_t fault);
+    sdr_exit_detector detector;
+    sdr_recovery_active=1;
+    sda_oe=0;
+    hdr_bt_sda_oe=0;
+    hdr_bt_scl_oe=0;
+    direct_pending=0;
+    daa=0;
+    sdr_entdaa_session=0;
+    getstatus_format1=0;
+    group_getcaps_format1=0;
+    rstact_direct_valid=0;
+    endxfer_defining_valid=0;
+    handoff_selector_seen=0;
+    handoff_selector='x;
+    mlane_selector='x;
+    if(getstatus_enable && assigned) status_protocol_error=1;
+    notice.sdr_error=fault;
+    notice.code=2;
+    notice.count=notice.data.size();
+    detector=new(scl,sda,$realtime);
+    fork begin
+      fork
+        forever begin
+          @(scl or sda);
+          if(detector.observe(scl,sda,$realtime,sdr_hdr_exit_min_hold)) begin
+            notice.sdr_recovery=SDR_RECOVERY_HDR_EXIT;
+            break;
+          end
+        end
+        begin
+          if(!sdr_idle_recovery_enable) wait(1'b0);
+          forever begin
+            bit stable_high;
+            stable_high=0;
+            wait(sda===1 && scl===1);
+            fork begin
+              fork
+                begin #(60us+1ps); stable_high=1; end
+                wait(sda!==1 || scl!==1);
+              join_any
+              disable fork;
+            end join
+            if(stable_high && sda===1 && scl===1) begin
+              notice.sdr_recovery=SDR_RECOVERY_IDLE;
+              break;
+            end
+          end
+        end
+      join_any
+      disable fork;
+    end join
+    sdr_recovery_active=0;
+    notify_request(notice);
   endtask
 
 
@@ -1055,6 +1126,11 @@ endfunction
       enter_hdr=0; enter_bt=0;
       q=new(); q.code=0; q.count=0; restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
+      if(assigned && !sdr_entdaa_session && te0_header(h)) begin
+        q.id=h;
+        recover_sdr_target(q,SDR_ERROR_TE0);
+        return;
+      end
       group_match=!bridge_enable && !routing_enable && group_capacity && assigned && !$isunknown(h) &&
                   group_addresses[h[7:1]];
       if(h==8'hfc) begin
@@ -1278,6 +1354,11 @@ endfunction
             if($isunknown(v) || sda!==~^v) begin
               q.code=2;
               if(getstatus_enable && assigned) status_protocol_error=1;
+              if(h===8'hfc && !q.data.size()) begin
+                q.data.push_back(v);
+                q.sdr_error=SDR_ERROR_TE1;
+                break;
+              end
             end
             if((q.meta inside {SETBRGTGT,SETROUTE} && q.data.size()==766) ||
                (route_match && q.data.size()>=route_max_bytes)) q.code=2;
@@ -1318,7 +1399,10 @@ endfunction
               if(enable_hdr && v==8'h20 && !q.code) begin
                 @(negedge scl); enter_hdr=1; break;
               end
-              if(v==8'h07 && !assigned) daa=1;
+              if(v==8'h07) begin
+                sdr_entdaa_session=1;
+                if(!assigned) daa=1;
+              end
               if(v==8'h06) begin
                 assigned=0; daa=0; group_addresses='0; hdr_bt_group_formats.delete();
                 daa_pid_valid=0;
@@ -1330,7 +1414,7 @@ endfunction
               end
             end
           end
-          if(!enter_hdr) wait(1'b0);
+          if(!enter_hdr && q.sdr_error==SDR_ERROR_NONE) wait(1'b0);
         end
         begin
           forever begin
@@ -1341,6 +1425,11 @@ endfunction
       join_any
       disable fork;
       sda_oe=0; hdr_bt_sda_oe='0;
+      if(q.sdr_error==SDR_ERROR_TE1) begin
+        q.id=h;
+        recover_sdr_target(q,SDR_ERROR_TE1);
+        return;
+      end
       if(length_limits_enable && private_sdr && q.write && q.data.size()>max_write_length) begin
         q.code=2;
         if(getstatus_enable) status_protocol_error=1;
@@ -1612,7 +1701,7 @@ endfunction
             (event_queue[0].timed && (!mode0_ibi_available() ||
              event_queue[0].timing_epoch!=timing_mode_epoch))))
         void'(event_queue.pop_front());
-      if(!event_queue.size() || event_busy || scl!==1 || sda!==1 ||
+      if(!event_queue.size() || event_busy || sdr_recovery_active || scl!==1 || sda!==1 ||
          !event_is_enabled(event_queue[0])) begin
         stable=0; continue;
       end
@@ -1748,6 +1837,7 @@ endfunction
       role_stale=0; role_waiting_groups=0; role_processing_until=0; apply_activity_hint(0);
       activity_nacks=0;
       daa=0; ccc=0; direct_pending=0; getstatus_format1=0; rstact_direct_valid=0;
+      sdr_entdaa_session=0;
       status_protocol_error=0;
       event_queue.delete();
       clear_pending_read();
