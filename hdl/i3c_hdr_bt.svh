@@ -43,7 +43,7 @@ package i3c_hdr_bt_pkg;
   function automatic bit bt_supports_ccc(input octet_t opcode);
     return opcode inside {[8'h00:8'h05], [8'h80:8'h85], DEFTGTS, DEFGRPA, SETBUSCON, [8'h09:8'h0a], [8'h89:8'h8c],
                           SETXTIME_BCAST,SETXTIME_DIRECT,GETXTIME,8'h2c,8'h9b,8'h9c,8'h8e,8'h8f,
-                          GETSTATUS,GETMXDS,GETCAPS,SETBRGTGT,SETROUTE,MLANE_DIRECT,RSTACT_DIRECT};
+                          GETSTATUS,GETMXDS,GETCAPS,SETBRGTGT,SETROUTE,MLANE_BCAST,MLANE_DIRECT,RSTACT_DIRECT};
   endfunction
 
   function automatic bit bt_has_context_length(input int unsigned wire_count,context_data_count,
@@ -107,11 +107,20 @@ package i3c_hdr_bt_pkg;
   function automatic bit bt_query_selector_supported(input logic [7:0] opcode,selector);
     if(opcode===RSTACT_DIRECT)
       return !$isunknown(selector) && selector inside {8'h00,8'h01,8'h02,8'h81,8'h82};
-    if(opcode===MLANE_DIRECT)
-      return !$isunknown(selector) && selector inside {ML_FORMATS,ML_HDR_BT,ML_GROUP_CAPS,ML_GROUP_REPORT};
+    if(opcode===MLANE_BCAST) return mlane_set_length(selector,0)>=0;
+    if(opcode===MLANE_DIRECT) return mlane_get_selector(selector) || selector===ML_RESET;
     return selector===0 ||
            ((selector===TESTPAT || selector===VTCAPS) && opcode===GETCAPS) ||
            (selector===ROLE_SELECTOR && opcode inside {GETSTATUS,GETMXDS,GETCAPS});
+  endfunction
+
+  function automatic int bt_mlane_set_payload_length(input logic [7:0] selector,
+      const ref bt_bytes_t payload,input bit group_address);
+    int length;
+    length=mlane_set_length(selector,group_address);
+    if(length<0 || payload.size()!=2*length) return -1;
+    if(length && (!valid_hdr_bt_format(payload[0]) || payload[1]!==8'h00)) return -1;
+    return length;
   endfunction
 
   function automatic int unsigned bt_ccc_wire_budget(input logic [7:0] opcode,selector);

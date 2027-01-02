@@ -73,7 +73,10 @@ function automatic bt_status_t decode_hdr_bt_body(const ref bt_samples_t body,
   if(matches_found==1) begin
     if(!$isunknown(opcode)) begin
       int logical_length;
-      logical_length=bt_ccc_is_topology(opcode) ? bt_topology_length(opcode,bytes_q,1) :
+      logical_length=(!hdr_header.read_en &&
+                      opcode inside {i3c_topology_pkg::MLANE_BCAST,i3c_topology_pkg::MLANE_DIRECT}) ?
+                     bt_mlane_set_payload_length(selector,bytes_q,0) :
+                     bt_ccc_is_topology(opcode) ? bt_topology_length(opcode,bytes_q,1) :
                      bt_ccc_has_endpoint_table(opcode) ? bt_endpoint_table_length(bytes_q,1) :
                      bt_ccc_logical_length(opcode,bytes_q.size(),selector);
       if(logical_length<0 ||
@@ -132,7 +135,11 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
          (opcode===i3c_topology_pkg::SETXTIME_DIRECT &&
           (hdr_header.read_en || hdr_header.command[31:8]!==0 ||
            !i3c_topology_pkg::valid_timing_subcommand(hdr_header.command[7:0]))) ||
-         ((opcode inside {i3c_topology_pkg::MLANE_DIRECT,i3c_topology_pkg::RSTACT_DIRECT}) &&
+         (opcode===i3c_topology_pkg::MLANE_DIRECT &&
+          (hdr_header.command!==0 ||
+           (hdr_header.read_en ? !i3c_topology_pkg::mlane_get_selector(defining_byte) :
+            i3c_topology_pkg::mlane_set_length(defining_byte,groups.exists(hdr_header.address))<0))) ||
+         (opcode===i3c_topology_pkg::RSTACT_DIRECT &&
           (!hdr_header.read_en || !bt_query_selector_supported(opcode,defining_byte)))) status=BT_FRAMING;
     end else if(!$isunknown(direct_opcode)) status=BT_FRAMING;
     item.observed_ccc=opcode; item.observed_defining=defining_byte;
@@ -141,6 +148,11 @@ function automatic void publish_hdr_bt_segment(const ref bt_samples_t captured,
     if(status==BT_OK) begin
       for(int i=cursor;i<captured.size();i++) body.push_back(captured[i]);
       if((hdr_header.read_en && !body.size()) ||
+         (!hdr_header.read_en &&
+          (opcode===i3c_topology_pkg::MLANE_BCAST ||
+           (opcode===i3c_topology_pkg::MLANE_DIRECT && hdr_header.ccc_continue)) &&
+          (i3c_topology_pkg::mlane_set_length(defining_byte,groups.exists(hdr_header.address))<0 ||
+           ((defining_byte===i3c_topology_pkg::ML_HDR_BT) != (body.size()!=0)))) ||
          (hdr_header.address==7'h7e && !$isunknown(opcode) && opcode[7] && body.size()) ||
          ((opcode inside {8'h2c,8'h9c,i3c_topology_pkg::SETXTIME_BCAST,
                            i3c_topology_pkg::SETXTIME_DIRECT}) && body.size()) ||

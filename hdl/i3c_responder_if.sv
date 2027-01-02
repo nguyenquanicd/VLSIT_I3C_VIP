@@ -488,11 +488,16 @@ endfunction
            (selector!=ML_GROUP_REPORT || separate_group_ml);
   endfunction
 
+  function automatic bit mlane_format_allowed(input bit broadcast,group_match,
+      input octet_t selector,input logic [7:0] format);
+    return valid_hdr_bt_format(format) && hdr_bt_formats[format] &&
+           (selector==ML_RESET || broadcast || (!group_match && hdr_bt_dynamic_format[7:3]==0) ||
+            hdr_bt_dynamic_format[7:3]==format[7:3]);
+  endfunction
+
   function automatic bit apply_mlane_format(input bit broadcast,group_match,
       input address_t address,input octet_t selector,input logic [7:0] format);
-    if(!valid_hdr_bt_format(format) || !hdr_bt_formats[format] ||
-       (selector!=ML_RESET && !broadcast && (group_match || hdr_bt_dynamic_format[7:3]!=0) &&
-        hdr_bt_dynamic_format[7:3]!=format[7:3])) return 0;
+    if(!mlane_format_allowed(broadcast,group_match,selector,format)) return 0;
     if(group_match) hdr_bt_group_formats[address]=format;
     else begin
       if(broadcast || format[7:3]!=hdr_bt_dynamic_format[7:3] || selector==ML_RESET)

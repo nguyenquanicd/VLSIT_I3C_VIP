@@ -75,6 +75,8 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
     accepted=accepted && hdr_bt_ccc_enable && !header.ccc_continue &&
              !header.read_en && header.command[31:24]==0 &&
              !hdr_ccc_prohibited(header.command[7:0]) &&
+             (header.command[7:0]!==MLANE_BCAST ||
+              (mlane_enabled && mlane_set_length(header.command[15:8],0)>=0)) &&
              (header.command[7:0]===SETXTIME_BCAST || header.command[23:16]==0);
   end else if(header.ccc_continue) begin
     accepted=accepted && addressed && hdr_bt_ccc_enable && !$isunknown(direct_ccc) &&
@@ -82,7 +84,12 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
              (direct_ccc===SETXTIME_DIRECT ?
                timing_control_enable && header.command[31:8]==0 &&
                valid_timing_subcommand(header.command[7:0]) : header.command==0) &&
-             !header.target_clock && header.read_en==bt_ccc_is_read(direct_ccc) &&
+             !header.target_clock &&
+             (direct_ccc===MLANE_DIRECT ?
+                (header.read_en ? can_read_mlane(direct_selector) :
+                 mlane_enabled && (!group_address || separate_group_ml) &&
+                 mlane_set_length(direct_selector,group_address)>=0) :
+                header.read_en==bt_ccc_is_read(direct_ccc)) &&
              bt_query_selector_supported(direct_ccc,direct_selector) &&
              !(header.read_en && group_address) &&
              (!(direct_ccc===SETBRGTGT) || (bridge_enable && !group_address)) &&
@@ -92,10 +99,7 @@ task automatic hdr_bt_header_target(input logic [7:0] direct_ccc,direct_selector
              (direct_ccc!=8'h9b || (!group_address && $countones(group_addresses)<group_capacity));
     if(accepted && header.read_en && !(direct_ccc inside {8'h8b,8'h8c})) begin
       if(direct_ccc===MLANE_DIRECT) begin
-        if(mlane_enabled &&
-           (direct_selector!=ML_GROUP_CAPS || group_capacity!=0) &&
-           (direct_selector!=ML_GROUP_REPORT || separate_group_ml))
-          response=read_mlane(direct_selector);
+        response=read_mlane(direct_selector);
       end else if(direct_ccc===RSTACT_DIRECT) begin
         if(target_reset_enable && rstact_read_supported(direct_selector))
           response=rstact_response(direct_selector);
@@ -191,7 +195,8 @@ endtask
 
 task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
     ref bit data_started,output bt_bytes_t payload,output bt_status_t status,
-    input int expected_bytes=-1,input logic [7:0] message_ccc='x,input int max_window_bytes=-1);
+    input int expected_bytes=-1,input logic [7:0] message_ccc='x,input int max_window_bytes=-1,
+    input octet_t message_selector=0);
   bt_samples_t samples,preview;
   bt_edges_t verify_edges;
   bt_byte_t control,value;
@@ -222,6 +227,17 @@ task automatic hdr_bt_body_target(input bt_header_t header,input octet_t format,
   foreach(verify_edges[i]) preview.push_back(verify_edges[i].value);
   status=bt_decode_payload(header,format,preview,payload,terminated,delayed);
   logical_length=bt_ccc_logical_length(message_ccc,payload.size());
+  if(status==BT_OK && message_ccc inside {MLANE_BCAST,MLANE_DIRECT}) begin
+    bit broadcast,group_match;
+    octet_t requested_format;
+    broadcast=header.address==7'h7e;
+    group_match=!broadcast && group_addresses[header.address];
+    logical_length=bt_mlane_set_payload_length(message_selector,payload,group_match);
+    requested_format=logical_length>0?payload[0]:8'h00;
+    if(logical_length<0 || !expected_bytes || terminated ||
+       !mlane_format_allowed(broadcast,group_match,message_selector,requested_format))
+      status=BT_FRAMING;
+  end
   if(status==BT_OK && bt_ccc_has_endpoint_table(message_ccc)) begin
     int table_length;
     logic [31:0] words[$];
@@ -402,6 +418,8 @@ task automatic receive_hdr_bt_message();
           message_selector=indicator?header.command[15:8]:(header.ccc_continue?direct_selector:0);
           expected_bytes=-1;
           if(indicator && message_ccc[7]) expected_bytes=0;
+          else if(!header.read_en && message_ccc inside {MLANE_BCAST,MLANE_DIRECT})
+            expected_bytes=2*mlane_set_length(message_selector,group_addresses[header.address]);
           else if(message_ccc inside {[8'h02:8'h05],[8'h82:8'h85],8'h2c,8'h9c,
                                       SETXTIME_BCAST,SETXTIME_DIRECT}) expected_bytes=0;
           else if(message_ccc inside {8'h09,8'h89,8'h9b} ||
@@ -411,7 +429,7 @@ task automatic receive_hdr_bt_message();
               data_started=1;
               hdr_bt_read_target(header,format,response,bytes_q,status);
             end else hdr_bt_body_target(header,format,data_started,bytes_q,status,expected_bytes,
-                message_ccc,mapped?int'(hdr_bt_windows[header.command].bytes):-1);
+                message_ccc,mapped?int'(hdr_bt_windows[header.command].bytes):-1,message_selector);
             body_completed=1;
           end
           wait(1'b0);
@@ -441,13 +459,22 @@ task automatic receive_hdr_bt_message();
                 (message_ccc inside {8'h0a,8'h8a,SETBUSCON}))?BT_TRUNCATED:BT_OK;
       if(status==BT_OK || status==BT_TERMINATED) begin
         int logical_length;
-        logical_length=bt_ccc_is_topology(message_ccc) ? bt_topology_length(message_ccc,bytes_q,1) :
+        logical_length=(!header.read_en && message_ccc inside {MLANE_BCAST,MLANE_DIRECT}) ?
+                       bt_mlane_set_payload_length(message_selector,bytes_q,group_addresses[header.address]) :
+                       bt_ccc_is_topology(message_ccc) ? bt_topology_length(message_ccc,bytes_q,1) :
                        bt_ccc_has_endpoint_table(message_ccc) ? bt_endpoint_table_length(bytes_q,1) :
                        bt_ccc_logical_length(message_ccc,bytes_q.size(),message_selector);
         foreach(bytes_q[i]) if(i<logical_length) notice.data.push_back(bytes_q[i]);
       end
       notice.count=notice.data.size();
       notice.code=int'(status);
+      if(status==BT_OK && !header.read_en && message_ccc inside {MLANE_BCAST,MLANE_DIRECT}) begin
+        octet_t requested_format;
+        requested_format=notice.data.size()?notice.data[0][7:0]:8'h00;
+        if(!apply_mlane_format(indicator,group_addresses[header.address],header.address,
+                               message_selector,requested_format))
+          notice.code=int'(BT_FRAMING);
+      end
       if(mapped) begin
         if(header.read_en) begin
           if(status inside {BT_OK,BT_TERMINATED}) register_reads+=notice.count;

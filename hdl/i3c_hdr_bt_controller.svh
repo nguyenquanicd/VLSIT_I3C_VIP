@@ -134,7 +134,8 @@ endtask
 
 task automatic check_hdr_bt_capability(input bt_header_t header,input octet_t format,
     output bt_status_t status,input bit require_ccc,require_groups,
-    const ref bt_group_map_t planned);
+    const ref bt_group_map_t planned,input bit check_current_format=1,
+    input bit mlane_set=0,input octet_t requested_format=0);
   bit [127:0] recipients;
   status=BT_CAPABILITY;
   if(planned.exists(header.address)) recipients=planned[header.address];
@@ -147,6 +148,11 @@ task automatic check_hdr_bt_capability(input bt_header_t header,input octet_t fo
     if(rc || !caps[0][3] || (require_ccc && (caps.size()<4 || !caps[3][3])) ||
        (require_groups && !caps[1][5:4])) return;
     if(header.crc32 && (caps.size()<3 || !caps[2][5])) return;
+    if(mlane_set || !check_current_format) begin
+      ml_formats_t supported_formats;
+      read_hdr_bt_formats(i[6:0],supported_formats,rc);
+      if(rc || !supported_formats[requested_format]) return;
+    end
     begin
       bit separate;
       int unsigned group_count;
@@ -154,7 +160,9 @@ task automatic check_hdr_bt_capability(input bt_header_t header,input octet_t fo
       if(planned.exists(header.address)) begin
         read_group_ml_capability(i[6:0],separate,group_count,rc);
         if(rc && rc!=2) return;
+        if(mlane_set && (rc || !separate)) return;
       end
+      if(!check_current_format) continue;
       if(separate && group_members.exists(header.address) &&
          group_members[header.address][i]) begin
         ml_group_formats_t configured;
@@ -346,6 +354,9 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
   bt_status_t overall;
   bt_group_map_t planned;
   logic [7:0] group_opcode;
+  octet_t planned_formats[address_t];
+  bit broadcast_mlane_set;
+  octet_t broadcast_format;
   results.delete(); status=BT_BAD_ARGUMENT; overall=BT_OK;
   if(!messages.size() || !cycle_budget || pattern_hold<32ns ||
      (shared_handoff && !controller_role_active)) return;
@@ -383,15 +394,34 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
         status=BT_OK;
         planned=group_members;
         foreach(messages[i]) begin
-          bit changes_groups;
+          bit changes_groups,mlane_set,format_planned;
+          address_t address;
+          octet_t planned_format,requested_format;
           changes_groups=hdr_bt_changes_groups(group_opcode,messages[i]);
+          address=messages[i].header.address;
+          mlane_set=(group_opcode===MLANE_BCAST && i==0) ||
+                    (group_opcode===MLANE_DIRECT && messages[i].header.ccc_continue &&
+                     !messages[i].header.read_en);
+          requested_format=messages[i].write_bytes.size()?messages[i].write_bytes[0]:8'h00;
+          format_planned=planned_formats.exists(address) || broadcast_mlane_set;
+          planned_format=planned_formats.exists(address)?planned_formats[address]:broadcast_format;
           if(changes_groups && group_opcode===8'h2c)
             check_hdr_bt_broadcast_group_reset(status);
-          else if(messages[i].header.address!=7'h7e)
-            check_hdr_bt_capability(messages[i].header,messages[i].format,status,
-                                    messages[i].header.ccc_continue,changes_groups,planned);
+          else if(address!=7'h7e) begin
+            if(format_planned && messages[i].format!=planned_format) status=BT_BAD_ARGUMENT;
+            else check_hdr_bt_capability(messages[i].header,messages[i].format,status,
+                                         messages[i].header.ccc_continue,changes_groups,planned,
+                                         !format_planned,mlane_set,
+                                         mlane_set?requested_format:planned_format);
+          end
           if(status!=BT_OK) break;
           if(changes_groups) apply_hdr_bt_group_change(planned,group_opcode,messages[i]);
+          if(mlane_set) begin
+            if(address==7'h7e) begin
+              broadcast_format=requested_format;
+              broadcast_mlane_set=1;
+            end else planned_formats[address]=requested_format;
+          end
         end
         if(status==BT_OK) begin
           retry_header(8'hfc,4,acked);
@@ -417,6 +447,10 @@ task automatic hdr_bt_chain(input bt_messages_t messages,input int unsigned cycl
               end
               if(status==BT_NACK && ccc_mode && messages[i].header.address==7'h7e) begin
                 overall=BT_NACK; break;
+              end
+              if(status!=BT_OK && group_opcode===MLANE_DIRECT &&
+                 messages[i].header.ccc_continue && !messages[i].header.read_en) begin
+                overall=status; break;
               end
               if(status inside {BT_NACK,BT_TERMINATED,BT_READ_LIMIT}) begin
                 if(overall==BT_OK) overall=status;
@@ -513,7 +547,8 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     input octet_t defining_byte=0,subcommand=0);
   bt_message_t msg;
   bit [127:0] selected_targets;
-  bit supplied_payload;
+  bit supplied_payload,mlane_command,mlane_set;
+  bit read_endpoints[$];
   bt_messages_t wire_messages;
   results.delete(); status=BT_BAD_ARGUMENT;
   if(!bt_supports_ccc(opcode) || !bt_query_selector_supported(opcode,defining_byte) ||
@@ -522,6 +557,30 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     if(!valid_timing_subcommand(subcommand)) return;
   end else if(subcommand) return;
   if(!opcode[7] && (endpoints.size()!=1 || endpoints[0].address!=7'h7e)) return;
+  mlane_command=opcode inside {MLANE_BCAST,MLANE_DIRECT};
+  if(mlane_command) begin
+    if(ccc_payloads.size() && ccc_payloads.size()!=endpoints.size()) return;
+    foreach(endpoints[i]) begin
+      int length,expected;
+      bit read_en;
+      length=ccc_payloads.size()?ccc_payloads[i].size():0;
+      read_en=opcode==MLANE_DIRECT && defining_byte!=ML_RESET && !length;
+      if(read_en) begin
+        if(!mlane_get_selector(defining_byte)) return;
+      end else begin
+        mlane_set=1;
+        expected=mlane_set_length(defining_byte,group_members.exists(endpoints[i].address));
+        if(expected<0 || length!=expected ||
+           (length && !valid_hdr_bt_format(ccc_payloads[i][0]))) return;
+        // A change to the common header coding requires a new HDR session.
+        if((length && ccc_payloads[i][0][7:3]!=coding_format[7:3]) ||
+           (!length && coding_format[7:3]!=0)) begin
+          if(following.size() || endpoints.size()>1) return;
+        end
+      end
+      read_endpoints.push_back(read_en);
+    end
+  end else foreach(endpoints[i]) read_endpoints.push_back(bt_ccc_is_read(opcode));
   if(opcode==8'h9b) foreach(endpoints[i]) begin
     if(selected_targets[endpoints[i].address]) return;
     selected_targets[endpoints[i].address]=1;
@@ -565,11 +624,11 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
       end else if(!(ccc_payloads[i].size() inside {2,3})) return;
       for(int j=0;j<ccc_payloads[i].size();j++) if($isunknown(ccc_payloads[i][j])) return;
     end
-  end else if(ccc_payloads.size()) return;
+  end else if(!mlane_command && ccc_payloads.size()) return;
   if(opcode[7]) foreach(endpoints[i]) begin
     if(!legal_da(endpoints[i].address) || !valid_hdr_bt_format(endpoints[i].format) ||
        endpoints[i].format[7:3]!=coding_format[7:3] ||
-       ((bt_ccc_is_read(opcode) || bt_ccc_has_endpoint_table(opcode) ||
+       ((read_endpoints[i] || bt_ccc_has_endpoint_table(opcode) ||
          opcode==8'h9b) &&
         group_members.exists(endpoints[i].address))) return;
   end
@@ -590,7 +649,7 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
     if($isunknown(endpoints[0].max_write_length) || !endpoints[0].max_write_length) return;
     msg.write_bytes={endpoints[0].max_write_length[15:8],endpoints[0].max_write_length[7:0]};
   end
-  if(!opcode[7] && supplied_payload) begin
+  if(!opcode[7] && (supplied_payload || (mlane_set && ccc_payloads.size()))) begin
     msg.write_bytes=ccc_payloads[0];
     if(msg.write_bytes.size()%2) msg.write_bytes.push_back(8'h00);
   end
@@ -605,11 +664,11 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
         if($isunknown(endpoints[i].max_write_length) || !endpoints[i].max_write_length) return;
         msg.write_bytes={endpoints[i].max_write_length[15:8],endpoints[i].max_write_length[7:0]};
       end
-      if(supplied_payload) begin
+      if(supplied_payload || (mlane_command && ccc_payloads.size())) begin
         msg.write_bytes=ccc_payloads[i];
         if(msg.write_bytes.size()%2) msg.write_bytes.push_back(8'h00);
       end
-      if(bt_ccc_is_read(opcode)) begin
+      if(read_endpoints[i]) begin
         msg.header.read_en=1; msg.header.disallow_delay=1;
         msg.max_read_bytes=bt_ccc_wire_budget(opcode,defining_byte);
       end
@@ -624,8 +683,8 @@ task automatic hdr_bt_ccc(input octet_t opcode,coding_format,input bt_ccc_endpoi
   end
   foreach(following[i]) wire_messages.push_back(following[i]);
   hdr_bt_chain(wire_messages,cycle_budget,pattern_hold,results,status,1);
-  if(bt_ccc_is_read(opcode))
-    for(int i=1;i<results.size() && i<=endpoints.size();i++) if(results[i].status==BT_OK) begin
+  for(int i=1;i<results.size() && i<=endpoints.size();i++)
+    if(read_endpoints[i-1] && results[i].status==BT_OK) begin
       int logical_length;
       logical_length=bt_ccc_logical_length(opcode,results[i].read_bytes.size(),defining_byte);
       if(logical_length<0 ||
