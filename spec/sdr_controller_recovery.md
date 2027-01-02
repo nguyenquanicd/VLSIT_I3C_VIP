@@ -1,4 +1,14 @@
-# SDR Controller recovery for CE2
+# SDR Controller error recovery
+
+## CE0 malformed Direct CCC response
+
+The controller terminates a malformed Direct CCC response, sends STOP, and retries the complete CCC once. The retry sends the broadcast header, opcode, optional Defining Byte, and target selector again, as described in [I3C Basic v1.2 section 4.3.8.2.1](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=169).
+
+The response reader applies the command's minimum and maximum byte counts and any explicit allowed lengths. Unknown data or termination samples, early termination below the minimum, and extra continuation beyond the maximum count as malformed responses. Explicit controller termination remains available for commands such as GETCAPS TESTPAT. Only a successful response supplies payload bytes.
+
+The single-target and grouped identity services use the same response reader. In a grouped read, the controller retries the failing target and issues a new CCC prefix before continuing with the remaining targets. GETACCCR cancels a malformed response before STOP and retries within the original service timeout. Broadcast and target address NACKs retain their existing service-specific recovery.
+
+## CE2 broadcast address NACK
 
 The controller emits HDR Exit followed by STOP when an SDR broadcast write header (7Eh/W) receives a resolved NACK. This follows [I3C Basic v1.2 section 4.3.8.2.3](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=170).
 

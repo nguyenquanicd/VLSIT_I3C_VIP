@@ -374,7 +374,7 @@ task automatic prepare_controller_handoff(input bit [6:0] candidate,
     end
   end
 
-  ccc_read_bytes(GETMXDS,candidate,2,5,bytes_q,status,0,0,1);
+  ccc_read_bytes(GETMXDS,candidate,2,5,bytes_q,status,0,0,1,null,0,(32'd1<<2)|(32'd1<<5));
   if(status && status!=2) return;
   if(!status && !(bytes_q.size() inside {2,5})) begin status=5; return; end
   if(!status && bytes_q[0][3]) begin

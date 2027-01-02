@@ -237,68 +237,30 @@ endtask
 
 task automatic ccc_identity(input bit [6:0] dest,
     output logic [63:0] identity,output int unsigned status);
-  bit ack;
-  logic tbit,broadcast_ack;
-  bit [7:0] cmd;
-  int k;
-  identity='x; status=1; k=63;
+  identity='x; status=1;
   if(!legal_da(dest)) return;
   if(sda_in!==1 || scl!==1) begin status=3; return; end
   for(int c=0;c<3;c++) begin
-    cmd=8'h8d+c;
-    header_level(8'hfc,broadcast_ack);
-    ack=broadcast_ack===0;
-    if(!ack) begin status=2; finish_broadcast_nack(broadcast_ack); return; end
-    for(int j=7;j>=0;j--) sdr(cmd[j],1);
-    sdr(~^cmd,1);
-    start_header({dest,1'b1},ack);
-    if(!ack) begin status=2; stop_bus(); return; end
-    for(int i=(c==0?6:1);i>0;i--) begin
-      for(int j=7;j>=0;j--) begin
-        tick(); scl=1; tick(); identity[k]=sda_in; k--; scl=0;
-      end
-      tick(); scl=1; tick(); tbit=sda_in;
-      if(i==1 || tbit!==1) begin sda_out=0; sda_oe=1; tick(); end
-      scl=0;
-      if(tbit!==(i>1)) begin status=4; stop_bus(); return; end
+    logic [7:0] bytes_q[$];
+    int size,high_bit;
+    size=c==0?6:1;
+    high_bit=c==0?63:(c==1?15:7);
+    ccc_read_bytes(8'(8'h8d+c),dest,size,size,bytes_q,status);
+    if(status) begin
+      if(status==5) status=2;
+      return;
     end
-    stop_bus();
+    foreach(bytes_q[i]) identity[high_bit-8*i-:8]=bytes_q[i];
   end
-  status=$isunknown(identity)?4:0;
 endtask
 
-// Read a directed CCC with a bounded number of target-terminated bytes.
-task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
-    input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status,
-    input bit include_defining=0,input byte unsigned defining=0,input bit retry_target=0,
-    input mlane_sdr_capture lane_capture=null,input bit allow_controller_end=0);
-  logic ack_level,tbit;
-  bit broadcast_nack;
+task automatic read_sdr_ccc_response(input int unsigned minimum,maximum,
+    output logic [7:0] payload[$],output int unsigned status,
+    input mlane_sdr_capture lane_capture,input bit allow_controller_end,
+    input bit [31:0] valid_lengths=0);
+  logic tbit;
   logic [7:0] received;
-  status=1; payload.delete();
-  if(lane_capture!=null) begin
-    lane_capture.lane_data='x;
-    lane_capture.lane_t='x;
-  end
-  if(!legal_da(dest) || !minimum || maximum<minimum) return;
-  if(sda_in!==1 || scl!==1) begin status=3; return; end
-  header_level(8'hfc,ack_level);
-  if(ack_level===0) begin
-    for(int k=7;k>=0;k--) sdr(command[k],1);
-    sdr(~^command,1);
-    if(include_defining) begin
-      for(int k=7;k>=0;k--) sdr(defining[k],1);
-      sdr(~^defining,1);
-    end
-    header_level({dest,1'b1},ack_level);
-    if(retry_target && ack_level===1) header_level({dest,1'b1},ack_level);
-  end else broadcast_nack=1;
-  if(ack_level!==0) begin
-    status=ack_level===1?(retry_target && broadcast_nack?11:2):5;
-    if(broadcast_nack) finish_broadcast_nack(ack_level);
-    else stop_bus();
-    return;
-  end
+  payload.delete();
   status=4;
   for(int i=0;i<maximum;i++) begin
     for(int k=7;k>=0;k--) begin
@@ -316,12 +278,60 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
     if($isunknown({received,tbit})) break;
     payload.push_back(received);
     if(tbit===0 || (allow_controller_end && i+1==maximum)) begin
-      if(payload.size()>=minimum) status=0;
+      if(payload.size()>=minimum && (!valid_lengths ||
+         (payload.size()<32 && valid_lengths[payload.size()]))) status=0;
       break;
     end
   end
-  stop_bus();
   if(status) payload.delete();
+endtask
+
+task automatic start_sdr_ccc(input bit [7:0] command,input bit include_defining,
+    input byte unsigned defining,output logic broadcast_ack);
+  header_level(8'hfc,broadcast_ack);
+  if(broadcast_ack!==0) begin finish_broadcast_nack(broadcast_ack); return; end
+  for(int k=7;k>=0;k--) sdr(command[k],1);
+  sdr(~^command,1);
+  if(include_defining) begin
+    for(int k=7;k>=0;k--) sdr(defining[k],1);
+    sdr(~^defining,1);
+  end
+endtask
+
+// CE0 retries the whole CCC once after STOP. A selector NACK uses its own policy.
+task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
+    input int unsigned minimum,maximum,output logic [7:0] payload[$],output int unsigned status,
+    input bit include_defining=0,input byte unsigned defining=0,input bit retry_target=0,
+    input mlane_sdr_capture lane_capture=null,input bit allow_controller_end=0,
+    input bit [31:0] valid_lengths=0,input bit retry_malformed=1);
+  logic ack_level;
+  status=1;
+  payload.delete();
+  if(lane_capture!=null) begin
+    lane_capture.lane_data='x;
+    lane_capture.lane_t='x;
+  end
+  if(!legal_da(dest) || !minimum || maximum<minimum) return;
+  for(int attempt=0;attempt<=int'(retry_malformed);attempt++) begin
+    if(rst_n!==1) begin status=6; return; end
+    if(sda_in!==1 || scl!==1) begin status=3; return; end
+    if(attempt && lane_capture!=null) begin
+      lane_capture.lane_data='x;
+      lane_capture.lane_t='x;
+    end
+    start_sdr_ccc(command,include_defining,defining,ack_level);
+    if(ack_level!==0) begin status=ack_level===1?(retry_target?11:2):5; return; end
+    header_level({dest,1'b1},ack_level);
+    if(retry_target && ack_level===1) header_level({dest,1'b1},ack_level);
+    if(ack_level!==0) begin
+      status=ack_level===1?2:5;
+      stop_bus();
+      return;
+    end
+    read_sdr_ccc_response(minimum,maximum,payload,status,lane_capture,allow_controller_end,valid_lengths);
+    stop_bus();
+    if(status!=4) return;
+  end
 endtask
 
 task automatic set_vendor_test_mode(input bit enable_test_mode,output bit ack);
@@ -786,39 +796,42 @@ task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_
     fork
       begin
         const octet_t opcode=8'h91;
-        logic [7:0] header,ignored[$];
-        logic ack,tbit;
-        bit won;
-        int unsigned loss,event_status;
-        resolve_header(8'hfc,header,won,loss);
-        if(!won) begin
-          event_tail('0,'0,0,0,header,ignored,event_status);
-          status=event_status==5?5:7;
-        end else begin
-          bit broadcast_failed;
-          sample_sdr_header_ack(ack);
-          broadcast_failed=ack!==0;
-          if(ack===0) begin
-            for(int j=7;j>=0;j--) sdr(opcode[j],1);
-            sdr(~^opcode,1);
-            header_level({candidate,1'b1},ack);
+        for(int attempt=0;attempt<2;attempt++) begin
+          logic [7:0] header,ignored[$];
+          logic ack;
+          bit won,malformed_response;
+          int unsigned loss,event_status;
+          response='x;
+          resolve_header(8'hfc,header,won,loss);
+          if(!won) begin
+            event_tail('0,'0,0,0,header,ignored,event_status);
+            status=event_status==5?5:7;
+          end else begin
+            bit broadcast_failed;
+            sample_sdr_header_ack(ack);
+            broadcast_failed=ack!==0;
             if(ack===0) begin
-              for(int j=7;j>=0;j--) begin
-                tick(); scl=1; tick(); response[j]=sda_in; scl=0;
+              for(int j=7;j>=0;j--) sdr(opcode[j],1);
+              sdr(~^opcode,1);
+              header_level({candidate,1'b1},ack);
+              if(ack===0) begin
+                logic [7:0] bytes_q[$];
+                int unsigned read_status;
+                read_sdr_ccc_response(1,1,bytes_q,read_status,null,0);
+                if(!read_status) response=bytes_q[0];
+                malformed_response=read_status!=0 || response!=={candidate,~^candidate};
+                status=malformed_response?5:0;
+              end else status=ack===1?2:5;
+              if(status || !commit_offer) begin
+                header_level(8'hfc,ack);
+                broadcast_failed=ack!==0;
+                if(!status) status=9;
               end
-              tick(); scl=1; tick(); tbit=sda_in;
-              if(tbit!==0) begin sda_out=0; sda_oe=1; tick(); end
-              scl=0;
-              status=(response==={candidate,~^candidate} && tbit===0)?0:5;
             end else status=ack===1?2:5;
-            if(status || !commit_offer) begin
-              header_level(8'hfc,ack);
-              broadcast_failed=ack!==0;
-              if(!status) status=9;
-            end
-          end else status=ack===1?2:5;
-          if(broadcast_failed) finish_broadcast_nack(ack);
-          else stop_bus(!managed_stop || status!=0);
+            if(broadcast_failed) finish_broadcast_nack(ack);
+            else stop_bus(!managed_stop || status!=0);
+          end
+          if(!malformed_response || rst_n!==1 || observed_scl!==1 || sda_in!==1) break;
         end
         done=1;
       end
@@ -959,23 +972,26 @@ endtask
 
 task automatic discover_hdr(input bit[6:0] address,output bit supported);
   bit ack;
-  bit[7:0] cmd;
-  logic[7:0] capability;
-  supported=0; cmd=8'he0;
-  retry_header(8'hfc,4,ack); if(!ack) return;
-  for(int i=7;i>=0;i--) sdr(cmd[i],1);
-  sdr(~^cmd,1); start_header({address,1'b1},ack);
-  if(ack) begin
-    sda_oe=0;
-    for(int i=7;i>=0;i--) begin
-      tick(); scl=1; tick(); capability[i]=sda_in; scl=0;
-    end
-    tick(); scl=1; tick(); sda_out=0; sda_oe=1; tick(); scl=0;
-    if(!$isunknown(capability)) begin
-      capabilities[address]=capability; supported=capability[0];
+  const bit [7:0] cmd=8'he0;
+  supported=0;
+  repeat(2) begin
+    logic [7:0] bytes_q[$];
+    int unsigned status;
+    if(rst_n!==1) return;
+    retry_header(8'hfc,4,ack);
+    if(!ack) return;
+    for(int i=7;i>=0;i--) sdr(cmd[i],1);
+    sdr(~^cmd,1);
+    start_header({address,1'b1},ack);
+    if(!ack) begin stop_bus(); return; end
+    read_sdr_ccc_response(1,1,bytes_q,status,null,1);
+    stop_bus();
+    if(!status) begin
+      capabilities[address]=bytes_q[0];
+      supported=bytes_q[0][0];
+      return;
     end
   end
-  stop_bus();
 endtask
 task automatic hdr_exit(input time hold_time=0);
   scl=0;
@@ -1574,7 +1590,7 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
     output int unsigned completed,status);
   bit [127:0] used;
   bit [7:0] cmd;
-  logic ack_level,tbit;
+  logic ack_level;
   int unsigned live;
   identities.delete(); codes.delete(); completed=0; status=1; used=0;
   if(!targets.size()) return;
@@ -1586,16 +1602,18 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
   live=targets.size(); status=0;
   repeat(live) begin identities.push_back('x); codes.push_back(6); end
   for(int c=0;c<3 && live;c++) begin
+    bit prefix_active;
     cmd=8'h8d+c;
-    header_level(8'hfc,ack_level);
-    if(ack_level!==0) begin
-      status=ack_level===1?2:5; finish_broadcast_nack(ack_level); return;
-    end
-    for(int j=7;j>=0;j--) sdr(cmd[j],1);
-    sdr(~^cmd,1);
     foreach(targets[i]) begin
-      int k;
+      int size,high_bit;
+      int unsigned read_status;
+      logic [7:0] bytes_q[$];
       if(codes[i]!=6) continue;
+      if(!prefix_active) begin
+        start_sdr_ccc(cmd,0,0,ack_level);
+        if(ack_level!==0) begin status=ack_level===1?2:5; return; end
+        prefix_active=1;
+      end
       header_level({targets[i],1'b1},ack_level);
       if(ack_level!==0) begin
         status=ack_level===1?2:5;
@@ -1603,26 +1621,27 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
         if(skip_nack && status==2) continue;
         stop_bus(); return;
       end
-      k=c==0?63:(c==1?15:7);
-      for(int left=(c==0?6:1);left>0;left--) begin
-        for(int j=7;j>=0;j--) begin
-          tick(); scl=1; tick(); identities[i][k]=sda_in; k--; scl=0;
-        end
-        tick(); scl=1; tick(); tbit=sda_in;
-        if(left==1 || tbit!==1) begin sda_out=0; sda_oe=1; tick(); end
-        scl=0;
-        if(tbit!==(left>1)) begin
-          status=4; codes[i]=4; stop_bus(); return;
-        end
+      size=c==0?6:1;
+      high_bit=c==0?63:(c==1?15:7);
+      read_sdr_ccc_response(size,size,bytes_q,read_status,null,0);
+      if(read_status==4) begin
+        stop_bus();
+        prefix_active=0;
+        ccc_read_bytes(cmd,targets[i],size,size,bytes_q,read_status,0,0,0,null,0,0,0);
       end
+      if(read_status) begin
+        status=read_status;
+        codes[i]=read_status;
+        live--;
+        if(skip_nack && read_status==2) continue;
+        return;
+      end
+      foreach(bytes_q[j]) identities[i][high_bit-8*j-:8]=bytes_q[j];
       if(c==2) begin
-        if($isunknown(identities[i])) begin
-          status=4; codes[i]=4; stop_bus(); return;
-        end
         codes[i]=0; completed++;
       end
     end
-    stop_bus();
+    if(prefix_active) stop_bus();
   end
 endtask
 
