@@ -163,7 +163,7 @@ See [Return borrowed I3C controller role to the prior owner](spec/controller_pas
 
 ## HDR-DDR Common Command Codes
 
-See [Send broadcast and direct CCC chains in HDR-DDR](spec/hdr_ddr_ccc.md) for the controller interface against an external HDR-DDR CCC target.
+See [Send and respond to broadcast and direct CCC chains in HDR-DDR](spec/hdr_ddr_ccc.md) for the controller and target interfaces.
 
 ## HDR-BT group lane configuration
 

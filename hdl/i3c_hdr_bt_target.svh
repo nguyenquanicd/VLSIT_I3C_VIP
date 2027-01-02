@@ -352,8 +352,8 @@ task automatic hdr_bt_read_target(input bt_header_t header,input octet_t format,
   else status=terminated?BT_TERMINATED:BT_OK;
 endtask
 
-// HDR-BT shares the SDA0 framing patterns with the other HDR modes.
-task automatic wait_hdr_bt_boundary(output bit restart);
+// SDA0 framing patterns are shared by HDR-BT and HDR-DDR.
+task automatic wait_hdr_boundary(output bit restart,input time min_hold=32ns);
   logic previous_scl,previous_sda;
   int unsigned falls;
   bit possible_restart;
@@ -363,12 +363,12 @@ task automatic wait_hdr_bt_boundary(output bit restart);
   forever begin
     @(scl or sda);
     if(scl!==previous_scl) begin
-      if(scl===1 && previous_scl===0 && possible_restart && $realtime-last_edge>=32ns) begin
+      if(scl===1 && previous_scl===0 && possible_restart && $realtime-last_edge>=min_hold) begin
         restart=1; return;
       end
       falls=0; possible_restart=0;
     end else if(sda!==previous_sda && scl===0) begin
-      if($realtime-last_edge<32ns || $isunknown({sda,previous_sda})) begin
+      if($realtime-last_edge<min_hold || $isunknown({sda,previous_sda})) begin
         falls=0; possible_restart=0;
       end else if(sda===0) begin
         falls++; possible_restart=0;
@@ -415,7 +415,7 @@ task automatic receive_hdr_bt_message();
           end
           wait(1'b0);
         end
-        wait_hdr_bt_boundary(restart);
+        wait_hdr_boundary(restart);
       join_any
       disable fork;
     end join

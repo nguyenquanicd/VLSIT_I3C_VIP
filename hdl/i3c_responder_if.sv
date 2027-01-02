@@ -701,17 +701,23 @@ endfunction
 
 
   bit enable_hdr=0,write_ack=0,reject_next=0,crc_on_abort=0;
+  bit hdr_ddr_ccc_enable;
+  int unsigned hdr_ddr_ccc_max_bytes=4096;
+  time hdr_ddr_boundary_min_hold=0;
   byte unsigned staged_setting,active_setting,defining_byte;
   bit staged_setting_valid,active_setting_valid,endxfer_defining_valid;
   int unsigned write_limit=0;
 
-  function automatic bit endxfer_address_ack(input bit read_en);
-    if(!enable_hdr || !endxfer_defining_valid) return 0;
-    case(defining_byte)
+  function automatic bit supports_endxfer_selector(input bit read_en,input octet_t selector);
+    if(!enable_hdr) return 0;
+    case(selector)
       ENDXFER_SETUP: return !read_en || staged_setting_valid;
       ENDXFER_APPLY: return read_en?active_setting_valid:staged_setting_valid;
       default: return 0;
     endcase
+  endfunction
+  function automatic bit endxfer_address_ack(input bit read_en);
+    return endxfer_defining_valid && supports_endxfer_selector(read_en,defining_byte);
   endfunction
 
   function automatic void apply_endxfer_write(input packet q,input octet_t selector,value);
@@ -888,13 +894,16 @@ endfunction
           response.data.push_back({2'b00,advertised_groups,4'h2});
           if(status_selector || capability_selector || bridge_enable || routing_enable || test_pattern_enable ||
              timing_control_enable || (pending_read_support && bcr[2]) ||
-             hdr_bt_crc32_enable || hdr_bt_ccc_enable || mlane_enabled)
+             hdr_bt_crc32_enable || hdr_bt_ccc_enable || mlane_enabled ||
+             (enable_hdr && hdr_ddr_ccc_enable))
             response.data.push_back({timing_control_enable,pending_read_support && bcr[2],
                                      hdr_bt_enable && hdr_bt_crc32_enable,
                                      status_selector,
                                      capability_selector || bridge_enable || routing_enable || test_pattern_enable,
                                      2'b0,mlane_enabled});
-          if(hdr_bt_enable && hdr_bt_ccc_enable) response.data.push_back(8'h08);
+          if((hdr_bt_enable && hdr_bt_ccc_enable) || (enable_hdr && hdr_ddr_ccc_enable))
+            response.data.push_back({4'b0,hdr_bt_enable && hdr_bt_ccc_enable,
+                                    2'b0,enable_hdr && hdr_ddr_ccc_enable});
         end
         default: ;
       endcase
@@ -902,18 +911,16 @@ endfunction
     return response;
   endfunction
 
-  task automatic hdr_target();
+  task automatic hdr_target(input bit header_received=0,input logic [19:0] header='x);
     packet q,r;
     logic [19:0] cmd;
-    logic [17:0] word_bits;
-    logic [9:0] trailer;
     logic first,second,v;
-    logic [4:0] crc;
-    bit rd,terminated,mapped,pending_match,effective_write_ack,write_early_enabled;
+    bit rd,mapped,pending_match,effective_write_ack,write_early_enabled;
     hdr_window_t win;
     q=new();
     q.code=0;
-    for(int i=19;i>=0;i--) edge_bit(0,0,cmd[i]);
+    if(header_received) cmd=header;
+    else for(int i=19;i>=0;i--) edge_bit(0,0,cmd[i]);
     if(!assigned || $isunknown(cmd[9:3]) ||
        (cmd[9:3]!==dynamic_addr && !(group_capacity && !cmd[17] && group_addresses[cmd[9:3]]))) begin
       // Stay in HDR until the exit detector sees the four SDA drops.
@@ -924,7 +931,6 @@ endfunction
     write_early_enabled=!active_setting_valid || !active_setting[5];
     if(cmd[19:18]!==1 || cmd[1:0]!==ddr_parity(cmd[17:2]) || cmd[0]!==1 ||
        $isunknown(cmd)) q.code=2;
-    crc=ddr_crc(31,cmd[17:2]);
     pending_match=rd && pending_read_active && pending_read_hdr_ddr &&
                   cmd[9:3]===dynamic_addr && cmd[17:10]===pending_read_command[7:0];
     mapped=!pending_match && register_mode && !$isunknown(cmd) && hdr_windows.exists(cmd[16:10]);
@@ -954,11 +960,24 @@ endfunction
     end
     edge_bit(rd || effective_write_ack,0,second);
     if(first!==1 || second!==0) q.code=1;
-    if(rd) begin
-      if(pending_match && !q.code) begin
-        q.side.push_back(32'(pending_read_mdb));
-        clear_pending_read();
-      end
+    if(rd && pending_match && !q.code) begin
+      q.side.push_back(32'(pending_read_mdb));
+      clear_pending_read();
+    end
+    hdr_target_data(q,r,cmd[17:2],write_early_enabled);
+    if(mapped) finish_hdr(q,win);
+    notify_request(q);
+  endtask
+
+  task automatic hdr_target_data(input packet q,r,input logic [15:0] command,
+      input bit write_early_enabled,input int unsigned max_words=0);
+    logic [17:0] word_bits;
+    logic [9:0] trailer;
+    logic first,second,v;
+    logic [4:0] crc;
+    bit terminated;
+    crc=ddr_crc(31,command);
+    if(!q.write) begin
       foreach(r.data[k]) begin
         if(k) begin
           edge_bit(1,1,v); edge_bit(0,0,second);
@@ -984,8 +1003,17 @@ endfunction
         edge_bit(0,0,first);
         terminated=first && write_early_enabled && write_limit && q.data.size()>=write_limit;
         edge_bit(terminated,0,second);
-        if(!first || terminated) break;
+        if(first===1'b0 || terminated) begin
+          if(!terminated && second!==1'b1) q.code=1;
+          break;
+        end
+        if(first!==1'b1) begin q.code=1; break; end
         if(second!==1) q.code=1;
+        if(max_words && q.data.size()>=max_words) begin
+          q.code=2;
+          q.count=q.data.size();
+          return;
+        end
       end
       if(!terminated || crc_on_abort) begin
         for(int j=9;j>=0;j--) edge_bit(0,0,trailer[j]);
@@ -994,8 +1022,6 @@ endfunction
     end
     sda_oe=0; q.count=q.data.size();
     if(terminated && !q.code) q.code=7;
-    if(mapped) finish_hdr(q,win);
-    notify_request(q);
   endtask
   task automatic respond();
     packet q,r;
@@ -1176,7 +1202,8 @@ endfunction
                        role_ccc(q.meta[7:0])) begin
               r=read_target_information(q.meta[7:0],handoff_selector);
             end else if(q.meta==GETCAPS && (group_ccc_read_target(h) || controller_capable() ||
-                       hdr_bt_enable || virtual_manager || pending_read_support ||
+                       hdr_bt_enable || (enable_hdr && hdr_ddr_ccc_enable) ||
+                       virtual_manager || pending_read_support ||
                        timing_control_enable)) begin
               r=read_target_information(GETCAPS);
             end else if(q.meta==GETMXDS && (controller_capable() || bcr[0])) begin
@@ -1436,6 +1463,10 @@ endfunction
       if(!suppress_virtual_notice) notify_request(q);
       if(enter_bt) begin
         receive_hdr_bt_message();
+        return;
+      end
+      if(enter_hdr && hdr_ddr_ccc_enable) begin
+        receive_hdr_ddr_cccs();
         return;
       end
       if(enter_hdr) begin
@@ -1827,6 +1858,7 @@ task automatic send_ibi(input byte unsigned payload[$],output bit accepted);
 endtask
 
   `include "i3c_hdr_bt_target.svh"
+  `include "i3c_hdr_ddr_target.svh"
 
   longint unsigned last_ticket=0;
   task automatic notify_request(input packet q,input bit reactive=0);

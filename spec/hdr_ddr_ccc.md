@@ -28,4 +28,12 @@ commands.push_back(command);
 controller.hdr_ddr_ccc_chain(commands, 0, following, 2, results, status);
 ~~~
 
-The controller task is available for stimulus against an external HDR-DDR CCC target. The VIP responder's CCC dispatch and the passive monitor's HDR-DDR CCC decoding are pending. Runtime qualification is deferred.
+## Target
+
+Set `enable_hdr` and `hdr_ddr_ccc_enable` on the responder before enabling the service. GETCAPS Format 1 advertises this combination in GETCAP4 bit 0. The responder acknowledges a valid Indicator, caches Direct CCCs after validating the Indicator CRC, and accepts subsequent Selectors for its assigned address or an eligible write group. It recognizes a new Indicator, the `1f00h` end marker and HDR Exit. After a valid end marker, the same HDR session can carry private HDR-DDR traffic. Configure `hdr_ddr_boundary_min_hold` in time units to reject shorter Restart and Exit candidates if needed.
+
+The built-in dispatch uses the same target state as SDR for event enables, activity hints, transfer limits, ENDXFER, identity and status queries, reset actions, group membership, bridge and routing tables, topology and exchange timing. Feature-specific options still control whether the target handles those commands. SETBUSCON may use `hdr_ddr_bus_context_data_bytes` to specify the number of bytes following a context selector. Length, padding, parity and CRC checks finish before write-side changes.
+
+Use `register_hdr_ddr_ccc_write` for a bench-defined fixed-length command and `register_hdr_ddr_ccc_read` for its repeated read response. Register only commands allowed in HDR-DDR and supported in SDR by the bench's target profile. A custom registration for an opcode and Defining Byte takes precedence over built-in dispatch for that direction. The write registration can enable group addressing. Set `hdr_ddr_ccc_max_bytes` to bound the logical payload.
+
+The responder request mailbox reports HDR-DDR CCCs with `meta[31:8]` equal to `24'h200001`, the opcode in `meta[7:0]`, the on-wire Command Word in `id[15:0]`, and the Defining Byte and phase in `side[0]` and `side[1]`. Successful requests carry logical bytes with padding removed. Passive monitor decoding and runtime qualification are pending.

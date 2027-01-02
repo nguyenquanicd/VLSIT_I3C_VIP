@@ -24,6 +24,22 @@ task automatic hdr_ddr_ccc_segment(input address_t address,input bit read_en,
   if(active_endxfer.exists(address)) begin
     early_end=!active_endxfer[address][5];
     crc_after_stop=active_endxfer[address][7:6]==2'b01;
+  end else if(!read_en && group_members.exists(address)) begin
+    bit settings_seen;
+    for(int i=0;i<128;i++) if(group_members[address][i]) begin
+      bit member_early,member_crc;
+      if(active_endxfer.exists(i[6:0])) begin
+        member_early=!active_endxfer[i[6:0]][5];
+        member_crc=member_early && active_endxfer[i[6:0]][7:6]==2'b01;
+      end
+      if(settings_seen && {member_early,member_crc}!={early_end,crc_after_stop}) begin
+        status=8;
+        return;
+      end
+      early_end=member_early;
+      crc_after_stop=member_crc;
+      settings_seen=1;
+    end
   end
   if(!read_en) begin
     for(int i=0;i<outgoing.size();i+=2)
