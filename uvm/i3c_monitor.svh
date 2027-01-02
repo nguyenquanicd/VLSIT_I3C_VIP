@@ -898,6 +898,7 @@ class i3c_monitor extends uvm_monitor;
       in_reset=0;
       if(cfg.decode_limit && active_items.size() &&
          (sdr_error_detector==null || (frame!=null && frame.sdr_error==i3c_topology_pkg::SDR_ERROR_CE2)) &&
+         (frame==null || frame.sdr_error!=i3c_topology_pkg::SDR_ERROR_TE4) &&
          cycle_count-active_items[0].start_cycle>=cfg.decode_limit)
         terminate_partial(0,"timeout");
       pkt=i3c_sample::type_id::create("pkt");
@@ -1083,6 +1084,7 @@ class i3c_monitor extends uvm_monitor;
       stop_seen=0;
     end
     last_scl=p.scl; last_sda=value;
+    if(frame!=null && frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE4 && !stop_seen) return;
     // A controller taking an offered continuation low during the ninth
     // clock terminates this read. A later STOP or Sr closes the segment.
     if(start_seen && frame!=null && frame.read_en && !in_daa && octets>1 &&
@@ -1097,6 +1099,8 @@ class i3c_monitor extends uvm_monitor;
         if(frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE6)
           frame.sdr_recovery=start_seen?i3c_topology_pkg::SDR_RECOVERY_RESTART:
                                        i3c_topology_pkg::SDR_RECOVERY_STOP;
+        if(frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE4)
+          frame.sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_STOP;
         if(in_daa && frame.header==8'hfd && frame.header_ack===1 &&
            (identity_bits!=64 || frame.words.size()!=9)) begin
           frame.malformed=1; frame.reason="Incomplete ENTDAA arbitration";
@@ -1141,6 +1145,12 @@ class i3c_monitor extends uvm_monitor;
       frame.address=shift[7:1];
       frame.ten_bit=0;
       if(frame.ten_bit && shift[0] && prior_ten) frame.address=prior_address;
+      if(cfg.observe_sdr_target_errors && observed_entdaa_session && shift!==8'hfd) begin
+        frame.sdr_error=i3c_topology_pkg::SDR_ERROR_TE4;
+        frame.malformed=1;
+        frame.reason="Unexpected repeated header in ENTDAA";
+        return;
+      end
       if(cfg.observe_sdr_controller_errors && shift===8'hfc && value===1'b1) begin
         start_sdr_error(i3c_topology_pkg::SDR_ERROR_CE2,p);
         return;

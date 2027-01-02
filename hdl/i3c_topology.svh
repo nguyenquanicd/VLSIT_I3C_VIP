@@ -15,7 +15,7 @@ package i3c_topology_pkg;
     DBR_LOST, DBR_BUS_INVALID, DBR_RESET
   } dbr_status_t;
   typedef enum {SDR_ERROR_NONE, SDR_ERROR_TE0, SDR_ERROR_TE1, SDR_ERROR_CE2,
-                SDR_ERROR_TE6} sdr_error_t;
+                SDR_ERROR_TE6, SDR_ERROR_TE4} sdr_error_t;
   typedef sdr_error_t sdr_target_error_t;
   typedef enum {SDR_RECOVERY_NONE, SDR_RECOVERY_HDR_EXIT, SDR_RECOVERY_IDLE,
                 SDR_RECOVERY_STOP, SDR_RECOVERY_RESTART} sdr_recovery_t;

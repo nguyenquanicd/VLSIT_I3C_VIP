@@ -1130,6 +1130,21 @@ endfunction
       enter_hdr=0; enter_bt=0;
       q=new(); q.code=0; q.count=0; restart=0; read_turnaround=0;
       read_byte(h); q.address=h[7:1]; q.write=!h[0];
+      if(sdr_entdaa_session && h!==8'hfd) begin
+        // Keep SDA released through the NACK slot and the rest of the session.
+        sda_oe=0;
+        direct_pending=0;
+        daa=0;
+        sdr_recovery_active=1;
+        q.id=h;
+        q.code=2;
+        q.sdr_error=SDR_ERROR_TE4;
+        wait(!sdr_entdaa_session);
+        sdr_recovery_active=0;
+        q.sdr_recovery=SDR_RECOVERY_STOP;
+        notify_request(q);
+        return;
+      end
       if(assigned && !sdr_entdaa_session && te0_header(h)) begin
         q.id=h;
         recover_sdr_target(q,SDR_ERROR_TE0);
@@ -1165,7 +1180,7 @@ endfunction
                            !h[0] && legal_da(static_addr) && h[7:1]==static_addr;
       address_selected=!$isunknown(h) && (bridge_match || static_route_manager || virtual_direct ||
           (route_match && (!h[0] || route_read_results.exists(route_id))) ||
-          h==8'hfc || (h==8'hfd && daa && !assigned) ||
+          h==8'hfc || (h==8'hfd && sdr_entdaa_session && daa && !assigned) ||
           (direct_pending && ccc==8'h87 && !assigned && !h[0] &&
            static_addr>=8 && static_addr<120 && h[7:1]==static_addr) ||
           (group_match && !h[0] && (!direct_pending || (group_accepts_ccc(ccc) &&
@@ -1227,7 +1242,7 @@ endfunction
           reset_action=rstact_direct_selector; reset_action_valid=1;
         end
       end
-      if(h==8'hfd && daa) begin
+      if(h==8'hfd && sdr_entdaa_session && daa) begin
         bit [63:0] stream;
         stream={vendor_test_active?{pid[47:33],1'b1,vendor_test_pid}:pid,manager_bcr(),dcr};
         for(int i=63;i>=0;i--) begin
@@ -1736,7 +1751,8 @@ endfunction
             (event_queue[0].timed && (!mode0_ibi_available() ||
              event_queue[0].timing_epoch!=timing_mode_epoch))))
         void'(event_queue.pop_front());
-      if(!event_queue.size() || event_busy || sdr_recovery_active || scl!==1 || sda!==1 ||
+      if(!event_queue.size() || event_busy || sdr_recovery_active || sdr_entdaa_session ||
+         scl!==1 || sda!==1 ||
          !event_is_enabled(event_queue[0])) begin
         stable=0; continue;
       end
