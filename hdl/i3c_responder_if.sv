@@ -337,12 +337,12 @@ endfunction
       if(event_queue[i].pending_reminder) event_queue.delete(i);
   endfunction
 
-  function automatic packet take_pending_read();
+  function automatic packet take_pending_read(input bit consume=1);
     packet response;
     response=new();
     response.id=32'(pending_read_mdb);
     foreach(pending_read_data[i]) response.data.push_back(32'(pending_read_data[i]));
-    clear_pending_read();
+    if(consume) clear_pending_read();
     return response;
   endfunction
   bit [6:0] dynamic_addr;
@@ -717,9 +717,12 @@ endfunction
     hdr_bt_sda_oe=0; hdr_bt_scl_oe=0;
     sda_out=0; sda_oe=0; direct_pending=0;
     sdr_recovery_active=0;
+    sdr_read_data_driving=0;
   endtask
 
   bit sdr_idle_recovery_enable;
+  bit te6_monitor_enable=0;
+  bit sdr_read_data_driving=0;
   time sdr_hdr_exit_min_hold=0;
   bit sdr_recovery_active,sdr_entdaa_session;
   logic sdr_previous_scl,sdr_previous_sda;
@@ -1121,6 +1124,7 @@ endfunction
       bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
       bit enter_bt,address_selected,wake_nack,bridge_match,route_match,static_route_manager;
       bit virtual_alias,virtual_direct,virtual_manager,suppress_virtual_notice;
+      bit direct_read_segment,pending_sdr_selected;
       bit [2:0] virtual_type;
       octet_t route_id;
       enter_hdr=0; enter_bt=0;
@@ -1242,6 +1246,7 @@ endfunction
       private_sdr=assigned && (h[7:1]==dynamic_addr || group_match) &&
                   h[7:1]!=7'h7e && !direct_pending;
       private_regs=register_mode && private_sdr;
+      direct_read_segment=h[0] && direct_pending && h[7:1]!=7'h7e;
       if(bridge_match) begin
         q.meta=0;
         q.side.push_back(32'(bridge_endpoint_id[h[7:1]]));
@@ -1280,7 +1285,8 @@ endfunction
               q.side[1]=r.id;
             end else if(private_sdr && h[7:1]==dynamic_addr && pending_read_active &&
                         !pending_read_hdr_bt && !pending_read_hdr_ddr) begin
-              r=take_pending_read();
+              r=take_pending_read(!te6_monitor_enable);
+              pending_sdr_selected=te6_monitor_enable;
               q.side.push_back(r.id);
               private_regs=0;
             end else if(private_regs) begin
@@ -1327,6 +1333,7 @@ endfunction
             if(length_limits_enable && private_sdr && max_read_length<tx_count)
               tx_count=max_read_length;
             for(int i=0;i<tx_count;i++) begin
+              sdr_read_data_driving=1;
               sda_oe=1;
               for(int j=7;j>=0;j--) begin
                 sda_out=r.data[i][j];
@@ -1334,8 +1341,20 @@ endfunction
                   hdr_bt_sda_out={3{r.data[i][j]}};
                   hdr_bt_sda_oe=probe_lanes;
                 end
-                @(posedge scl); @(negedge scl);
+                @(posedge scl);
+                if(te6_monitor_enable && sda!==r.data[i][j]) begin
+                  q.sdr_error=SDR_ERROR_TE6;
+                  q.code=2;
+                  sdr_recovery_active=1;
+                  @(negedge scl);
+                  sda_oe=0;
+                  hdr_bt_sda_oe=0;
+                  break;
+                end
+                @(negedge scl);
               end
+              sdr_read_data_driving=0;
+              if(q.sdr_error==SDR_ERROR_TE6) break;
               read_turnaround=1;
               sda_out=0; sda_oe=(i+1==tx_count);
               if(probe_lanes) hdr_bt_sda_out='0; // The format response is one byte, so T is zero.
@@ -1414,22 +1433,38 @@ endfunction
               end
             end
           end
-          if(!enter_hdr && q.sdr_error==SDR_ERROR_NONE) wait(1'b0);
+          if(!enter_hdr && q.sdr_error!=SDR_ERROR_TE1) wait(1'b0);
         end
         begin
           forever begin
             @(sda);
-            if(scl===1 && !read_turnaround) begin restart=!sda; break; end
+            if(scl===1 && !read_turnaround && !(te6_monitor_enable && sdr_read_data_driving) &&
+               (!$isunknown(sda) || q.sdr_error!=SDR_ERROR_TE6)) begin
+              restart=!sda;
+              break;
+            end
           end
         end
       join_any
       disable fork;
       sda_oe=0; hdr_bt_sda_oe='0;
+      sdr_read_data_driving=0;
       if(q.sdr_error==SDR_ERROR_TE1) begin
         q.id=h;
         recover_sdr_target(q,SDR_ERROR_TE1);
         return;
       end
+      if(q.sdr_error==SDR_ERROR_TE6) begin
+        if(getstatus_enable && assigned) status_protocol_error=1;
+        q.id=h;
+        q.sdr_recovery=restart?SDR_RECOVERY_RESTART:SDR_RECOVERY_STOP;
+        sdr_recovery_active=0;
+        direct_pending=restart && direct_read_segment;
+        notify_request(q);
+        if(restart) continue;
+        return;
+      end
+      if(pending_sdr_selected) clear_pending_read();
       if(length_limits_enable && private_sdr && q.write && q.data.size()>max_write_length) begin
         q.code=2;
         if(getstatus_enable) status_protocol_error=1;

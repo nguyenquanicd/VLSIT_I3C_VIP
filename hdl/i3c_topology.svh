@@ -14,9 +14,11 @@ package i3c_topology_pkg;
     DBR_TAKEN, DBR_BAD_ARGUMENT, DBR_NO_START, DBR_CLOCKED,
     DBR_LOST, DBR_BUS_INVALID, DBR_RESET
   } dbr_status_t;
-  typedef enum {SDR_ERROR_NONE, SDR_ERROR_TE0, SDR_ERROR_TE1, SDR_ERROR_CE2} sdr_error_t;
+  typedef enum {SDR_ERROR_NONE, SDR_ERROR_TE0, SDR_ERROR_TE1, SDR_ERROR_CE2,
+                SDR_ERROR_TE6} sdr_error_t;
   typedef sdr_error_t sdr_target_error_t;
-  typedef enum {SDR_RECOVERY_NONE, SDR_RECOVERY_HDR_EXIT, SDR_RECOVERY_IDLE} sdr_recovery_t;
+  typedef enum {SDR_RECOVERY_NONE, SDR_RECOVERY_HDR_EXIT, SDR_RECOVERY_IDLE,
+                SDR_RECOVERY_STOP, SDR_RECOVERY_RESTART} sdr_recovery_t;
 
   function automatic bit te0_header(input logic [7:0] header);
     return header inside {8'h7c,8'hbc,8'hdc,8'hec,8'hf4,8'hf8,8'hfd,8'hfe};

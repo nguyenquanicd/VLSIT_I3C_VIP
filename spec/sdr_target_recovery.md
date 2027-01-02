@@ -1,4 +1,6 @@
-# SDR Target recovery for TE0 and TE1
+# SDR Target error recovery
+
+## TE0 and TE1
 
 The I3C responder implements the recovery procedures in [I3C Basic v1.2 sections 4.3.8.1.1, 4.3.8.1.2 and 4.3.8.1.9](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=165).
 
@@ -14,3 +16,11 @@ The target request mailbox publishes a completed recovery with `sdr_error` and `
 Enable `observe_sdr_target_errors` in the UVM monitor to report the same patterns from bus samples. Use it after address assignment, when TE0 rules apply. Match the monitor's `sdr_idle_recovery_enable` and `sdr_hdr_exit_min_hold` to the target profile. A recovery observation retains the original failing segment, sets `malformed`, and identifies how the decoder returned to SDR. The monitor clock must resolve the bus transitions.
 
 Runtime qualification is deferred.
+
+## TE6 read-data contention
+
+Set `te6_monitor_enable` on the responder to detect [TE6 in I3C Basic v1.2 section 4.3.8.1.7](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=167). During a private or Direct CCC read, the responder compares each driven data bit against resolved SDA at the rising edge of SCL. On a mismatch, it releases SDA and any active MLANE probe lanes at the following falling edge, then waits for STOP or Repeated START. A Repeated START can continue a Direct CCC with its cached command. A STOP closes that context.
+
+The request mailbox reports `SDR_ERROR_TE6` and `SDR_RECOVERY_STOP` or `SDR_RECOVERY_RESTART`. Its data contains only complete bytes sent before the mismatch. A failed private read does not advance its register pointer. A pending read notification remains available after a TE6 failure. Scripted mailbox replies still represent individual response attempts. ENTDAA arbitration and the controller's normal read termination remain outside the TE6 data comparison.
+
+For passive monitoring, enable `observe_sdr_target_contention` and connect the target driver indications to the monitor interface. Connect `target_sda_observe_out` to the responder's `sda_out` and `target_sda_observe_oe` to `sda_oe && sdr_read_data_driving`. The monitor uses these signals and resolved SDA to report the mismatch and the following STOP or Repeated START.

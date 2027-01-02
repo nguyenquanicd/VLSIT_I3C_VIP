@@ -12,6 +12,8 @@ interface i3c_if(input logic clk, rst_n);
   logic sda_out;
   logic sda_oe;
   wire sda_in;
+  // Optional Target read-data value and valid driver indication.
+  wire target_sda_observe_out,target_sda_observe_oe;
   // The resolved SCL input is used only by the shared-controller profile.
   wire scl_bus_in;
   wire [63:0] local_role_offer;
@@ -120,6 +122,7 @@ interface i3c_if(input logic clk, rst_n);
   clocking mon @(posedge clk);
     default input #1step;
     input rst_n, scl, observed_scl, sda_out, sda_oe, sda_in;
+    input target_sda_observe_out,target_sda_observe_oe;
   endclocking
   i3c_checker u_checker(.clk(clk),.rst_n(rst_n),.scl(observed_scl),
     .sda_out(sda_out),.sda_oe(shared_handoff?shared_sda_oe:sda_oe),.sda_in(sda_in));

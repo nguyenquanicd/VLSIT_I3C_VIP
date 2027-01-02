@@ -1078,6 +1078,10 @@ class i3c_monitor extends uvm_monitor;
     rise=last_scl===0 && p.scl===1;
     start_seen=last_scl===1 && p.scl===1 && last_sda===1 && value===0;
     stop_seen=last_scl===1 && p.scl===1 && last_sda===0 && value===1;
+    if(cfg.observe_sdr_target_contention && cfg.vif.mon.target_sda_observe_oe===1) begin
+      start_seen=0;
+      stop_seen=0;
+    end
     last_scl=p.scl; last_sda=value;
     // A controller taking an offered continuation low during the ninth
     // clock terminates this read. A later STOP or Sr closes the segment.
@@ -1090,6 +1094,9 @@ class i3c_monitor extends uvm_monitor;
       if(start_seen && frame==null && !segment) clear_reset_selection();
       if(frame!=null) begin
         frame.repeated_end=start_seen;
+        if(frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE6)
+          frame.sdr_recovery=start_seen?i3c_topology_pkg::SDR_RECOVERY_RESTART:
+                                       i3c_topology_pkg::SDR_RECOVERY_STOP;
         if(in_daa && frame.header==8'hfd && frame.header_ack===1 &&
            (identity_bits!=64 || frame.words.size()!=9)) begin
           frame.malformed=1; frame.reason="Incomplete ENTDAA arbitration";
@@ -1109,6 +1116,16 @@ class i3c_monitor extends uvm_monitor;
       frame.restarted=segment!=0; count=0; octets=0; shift=0; return;
     end
     if(frame==null || !rise) return;
+    if(frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE6) return;
+    if(cfg.observe_sdr_target_contention && !observed_entdaa_session &&
+       frame.header_ack===1 && octets>0 && count<8 &&
+       cfg.vif.mon.target_sda_observe_oe===1 &&
+       !$isunknown(cfg.vif.mon.target_sda_observe_out) && value!==cfg.vif.mon.target_sda_observe_out) begin
+      frame.sdr_error=i3c_topology_pkg::SDR_ERROR_TE6;
+      frame.malformed=1;
+      frame.reason="SDR Target read-data mismatch";
+      return;
+    end
     if($isunknown(value)) begin frame.malformed=1; frame.reason="unknown SDA sample"; end
     if(in_daa && octets==1 && frame.header==8'hfd && frame.header_ack===1 &&
        identity_bits<64) begin
