@@ -17,7 +17,13 @@ task automatic transfer_block(
   if(sda_in!==1) begin status=3; return; end
   sda_out=0; sda_oe=1; tick(); scl=0;
   for(int i=6;i>=0;i--) sdr(target[i],0);
-  sdr(read_en[0],0); sda_oe=0; tick(); scl=1; tick(); ack=sda_in; scl=0;
+  sdr(read_en[0],0);
+  sample_sdr_header_ack(ack);
+  if(target==7'h7e && !read_en && ack!==0) begin
+    status=2;
+    finish_broadcast_nack(ack);
+    return;
+  end
   if(ack!==0) status=2;
   else if(!read_en) begin
     foreach(words[i]) begin
@@ -40,10 +46,21 @@ task automatic transfer_block(
 endtask
 
 
+task automatic sample_sdr_header_ack(output logic ack_level);
+  sda_oe=0; tick(); scl=1; tick(); ack_level=sda_in; scl=0;
+endtask
+
 task automatic header_level(input bit [7:0] h,output logic ack_level);
   sda_oe=0; tick(); scl=1; tick(); sda_out=0; sda_oe=1; tick(); scl=0;
   for(int i=7;i>=0;i--) sdr(h[i],0);
-  sda_oe=0; tick(); scl=1; tick(); ack_level=sda_in; scl=0;
+  sample_sdr_header_ack(ack_level);
+endtask
+
+// CE2 applies only to a resolved NACK on the SDR broadcast header.
+time ce2_exit_hold=40ns;
+task automatic finish_broadcast_nack(input logic ack_level);
+  if(ack_level===1'b1) hdr_exit(ce2_exit_hold);
+  else stop_bus();
 endtask
 task automatic start_header(input bit [7:0] h, output bit ack);
   logic ack_level;
@@ -79,7 +96,10 @@ always @(negedge rst_n) begin
 end
 task automatic ccc_write(input bit [7:0] cmd,input bit [6:0] dest,
                          input bit [7:0] payload[$],output bit ack);
-  start_header(8'hfc,ack);
+  logic broadcast_ack;
+  header_level(8'hfc,broadcast_ack);
+  ack=broadcast_ack===0;
+  if(!ack) begin finish_broadcast_nack(broadcast_ack); return; end
   if(ack) begin
     for(int j=7;j>=0;j--) sdr(cmd[j],1);
     sdr(~^cmd,1);
@@ -193,7 +213,7 @@ endtask
 
 task automatic daa_discover(input bit [6:0] addresses[$],input bit [127:0] occupied,
     output logic [63:0] identities[$],output int unsigned status);
-  bit ack;
+  logic ack_level;
   bit [127:0] reserved;
   bit [127:0] used;
   reserved=occupied|group_address_mask();
@@ -204,8 +224,8 @@ task automatic daa_discover(input bit [6:0] addresses[$],input bit [127:0] occup
     used[addresses[i]]=1;
   end
   if(sda_in!==1 || scl!==1) begin status=3; return; end
-  start_header(8'hfc,ack);
-  if(!ack) begin status=2; stop_bus(); return; end
+  header_level(8'hfc,ack_level);
+  if(ack_level!==0) begin status=2; finish_broadcast_nack(ack_level); return; end
   daa_rounds(addresses,identities,reserved,status);
 endtask
 
@@ -218,7 +238,7 @@ endtask
 task automatic ccc_identity(input bit [6:0] dest,
     output logic [63:0] identity,output int unsigned status);
   bit ack;
-  logic tbit;
+  logic tbit,broadcast_ack;
   bit [7:0] cmd;
   int k;
   identity='x; status=1; k=63;
@@ -226,12 +246,12 @@ task automatic ccc_identity(input bit [6:0] dest,
   if(sda_in!==1 || scl!==1) begin status=3; return; end
   for(int c=0;c<3;c++) begin
     cmd=8'h8d+c;
-    start_header(8'hfc,ack);
-    if(ack) begin
-      for(int j=7;j>=0;j--) sdr(cmd[j],1);
-      sdr(~^cmd,1);
-      start_header({dest,1'b1},ack);
-    end
+    header_level(8'hfc,broadcast_ack);
+    ack=broadcast_ack===0;
+    if(!ack) begin status=2; finish_broadcast_nack(broadcast_ack); return; end
+    for(int j=7;j>=0;j--) sdr(cmd[j],1);
+    sdr(~^cmd,1);
+    start_header({dest,1'b1},ack);
     if(!ack) begin status=2; stop_bus(); return; end
     for(int i=(c==0?6:1);i>0;i--) begin
       for(int j=7;j>=0;j--) begin
@@ -275,7 +295,9 @@ task automatic ccc_read_bytes(input bit [7:0] command,input bit [6:0] dest,
   end else broadcast_nack=1;
   if(ack_level!==0) begin
     status=ack_level===1?(retry_target && broadcast_nack?11:2):5;
-    stop_bus(); return;
+    if(broadcast_nack) finish_broadcast_nack(ack_level);
+    else stop_bus();
+    return;
   end
   status=4;
   for(int i=0;i<maximum;i++) begin
@@ -667,17 +689,27 @@ task automatic target_reset(input bit use_broadcast,input byte unsigned broadcas
             event_tail('0,'0,0,0,observed,ignored,ignored_status);
             status=$isunknown(observed)?5:7;
           end else begin
-            tick(); scl=1; tick(); ack_level=sda_in; scl=0;
+            bit broadcast_phase;
+            broadcast_phase=1;
+            sample_sdr_header_ack(ack_level);
             if(ack_level===0 && use_broadcast) rstact_bytes(0,broadcast_action);
             foreach(targets[i]) begin
               if(ack_level!==0) break;
-              if(use_broadcast || i) header_level(8'hfc,ack_level);
+              if(use_broadcast || i) begin
+                broadcast_phase=1;
+                header_level(8'hfc,ack_level);
+              end
               if(ack_level!==0) break;
               rstact_bytes(1,actions[i]);
+              broadcast_phase=0;
               header_level({targets[i],1'b0},ack_level);
             end
             if(ack_level===0) drive_target_reset(hold_time,0,status);
-            else begin status=ack_level===1?2:5; stop_bus(); end
+            else begin
+              status=ack_level===1?2:5;
+              if(broadcast_phase) finish_broadcast_nack(ack_level);
+              else stop_bus();
+            end
           end
         end
         if(!status) begin
@@ -763,7 +795,9 @@ task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_
           event_tail('0,'0,0,0,header,ignored,event_status);
           status=event_status==5?5:7;
         end else begin
-          tick(); scl=1; tick(); ack=sda_in; scl=0;
+          bit broadcast_failed;
+          sample_sdr_header_ack(ack);
+          broadcast_failed=ack!==0;
           if(ack===0) begin
             for(int j=7;j>=0;j--) sdr(opcode[j],1);
             sdr(~^opcode,1);
@@ -779,10 +813,12 @@ task automatic offer_controller_role(input bit [6:0] candidate,input bit commit_
             end else status=ack===1?2:5;
             if(status || !commit_offer) begin
               header_level(8'hfc,ack);
+              broadcast_failed=ack!==0;
               if(!status) status=9;
             end
           end else status=ack===1?2:5;
-          stop_bus(!managed_stop || status!=0);
+          if(broadcast_failed) finish_broadcast_nack(ack);
+          else stop_bus(!managed_stop || status!=0);
         end
         done=1;
       end
@@ -805,13 +841,16 @@ endtask
 
 task automatic retry_header(input byte unsigned h,input int unsigned attempts,output bit ack);
   bit won;
+  logic ack_level;
   ack=0;
   for(int i=0;i<attempts;i++) begin
     arbitrate_sdr(h,won);
     if(won) begin
-      tick(); scl=1; tick(); ack=sda_in===0; scl=0;
+      sample_sdr_header_ack(ack_level);
+      ack=ack_level===0;
       if(ack) return;
-      stop_bus();
+      if(h==8'hfc) finish_broadcast_nack(ack_level);
+      else stop_bus();
     end
     repeat(2+(1<<(i>6?6:i))) tick();
   end
@@ -938,10 +977,23 @@ task automatic discover_hdr(input bit[6:0] address,output bit supported);
   end
   stop_bus();
 endtask
-task automatic hdr_exit();
-  scl=0; sda_oe=1;
-  repeat(4) begin sda_out=1; tick(); sda_out=0; tick(); end
-  stop_bus();
+task automatic hdr_exit(input time hold_time=0);
+  scl=0;
+  if(hold_time) #(hold_time);
+  sda_out=1;
+  sda_oe=1;
+  repeat(4) begin
+    sda_out=1;
+    if(hold_time) #(hold_time); else tick();
+    sda_out=0;
+    if(hold_time) #(hold_time); else tick();
+  end
+  if(hold_time) begin
+    scl=1;
+    #(hold_time);
+    sda_oe=0;
+    #(hold_time);
+  end else stop_bus();
 endtask
 task automatic group_hdr_supported(input bit [6:0] address,output bit supported);
   logic [7:0] capability[$];
@@ -1246,8 +1298,8 @@ task automatic sdr_window(input bit use_pointer,input longint unsigned offset,
             if(code==5) begin status=5; break; end
             continue;
           end
-          tick(); scl=1; tick(); ack_level=sda_in; scl=0;
-          if(ack_level!==0) begin stop_bus(); status=2; break; end
+          sample_sdr_header_ack(ack_level);
+          if(ack_level!==0) begin finish_broadcast_nack(ack_level); status=2; break; end
           header_level({dest,rd && !use_pointer},ack_level);
           if(ack_level!==0) begin
             stop_bus(); status=(classify_target_nack && ack_level===1)?8:2; break;
@@ -1374,11 +1426,12 @@ task automatic join_discover(input bit [127:0] candidates,occupied,allowed,with_
           else begin
             resolve_header(8'hfc,header,won,loss);
             if(won) begin
-              tick(); scl=1; tick();
-              if(sda_in!==0) begin
-                status=$isunknown(sda_in)?5:2; scl=0; stop_bus();
+              logic ack_level;
+              sample_sdr_header_ack(ack_level);
+              if(ack_level!==0) begin
+                status=$isunknown(ack_level)?5:2;
+                finish_broadcast_nack(ack_level);
               end else begin
-                scl=0;
                 daa_rounds(pool,accepted,held,status);
               end
               break;
@@ -1536,7 +1589,7 @@ task automatic identity_group(input bit [6:0] targets[$],input bit skip_nack,
     cmd=8'h8d+c;
     header_level(8'hfc,ack_level);
     if(ack_level!==0) begin
-      status=ack_level===1?2:5; stop_bus(); return;
+      status=ack_level===1?2:5; finish_broadcast_nack(ack_level); return;
     end
     for(int j=7;j>=0;j--) sdr(cmd[j],1);
     sdr(~^cmd,1);
@@ -1691,6 +1744,7 @@ task automatic set_events(input bit enable_events,input bit [6:0] targets[$],
     fork
       begin
         bit won,ack;
+        logic broadcast_ack;
         bit [7:0] cmd;
         int unsigned loss,rc;
         logic [7:0] ignored[$];
@@ -1699,7 +1753,8 @@ task automatic set_events(input bit enable_events,input bit [6:0] targets[$],
           event_tail('0,'0,0,0,observed_header,ignored,rc);
           status=rc==5?5:7;
         end else begin
-          tick(); scl=1; tick(); ack=sda_in===0; scl=0;
+          sample_sdr_header_ack(broadcast_ack);
+          ack=broadcast_ack===0;
           status=ack?0:2;
           if(ack) begin
             cmd={targets.size()!=0,6'b0,!enable_events};
@@ -1713,7 +1768,8 @@ task automatic set_events(input bit enable_events,input bit [6:0] targets[$],
               completed++;
             end
           end
-          stop_bus();
+          if(broadcast_ack!==0) finish_broadcast_nack(broadcast_ack);
+          else stop_bus();
         end
         done=1;
       end

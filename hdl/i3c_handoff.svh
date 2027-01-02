@@ -21,8 +21,10 @@ task automatic assert_handoff_role(input time cas,output bit asserted_role);
   end
   sda_oe=0;
   if(won) begin
-    tick(); scl=1; tick(); scl=0;
-    stop_bus();
+    logic ack_level;
+    sample_sdr_header_ack(ack_level);
+    if(ack_level!==0) finish_broadcast_nack(ack_level);
+    else stop_bus();
   end else event_tail('0,'0,0,0,observed,discarded,event_status);
 endtask
 

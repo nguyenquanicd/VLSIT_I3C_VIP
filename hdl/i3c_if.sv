@@ -66,7 +66,13 @@ interface i3c_if(input logic clk, rst_n);
     if(sda_in!==1) $fatal(1,"I3C busy");
     sda_out=0; sda_oe=1; tick(); scl=0;
     for(int i=6;i>=0;i--) sdr(addr[i],0);
-    sdr(0,0); sda_oe=0; tick(); scl=1; tick(); ack=sda_in; scl=0;
+    sdr(0,0);
+    sample_sdr_header_ack(ack);
+    if(addr==7'h7e && ack!==0) begin
+      finish_broadcast_nack(ack);
+      $error("I3C NACK");
+      return;
+    end
     if(ack===0) begin
       for(int i=7;i>=0;i--) sdr(data[i],1);
       sdr(~^data,1);

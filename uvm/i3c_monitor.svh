@@ -6,7 +6,7 @@ class i3c_transfer extends uvm_sequence_item;
   bit aborted_by_reset,malformed;
   bit dead_bus_candidate;
   realtime dead_bus_wait_ns;
-  i3c_topology_pkg::sdr_target_error_t sdr_error=i3c_topology_pkg::SDR_ERROR_NONE;
+  i3c_topology_pkg::sdr_error_t sdr_error=i3c_topology_pkg::SDR_ERROR_NONE;
   i3c_topology_pkg::sdr_recovery_t sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_NONE;
   longint unsigned start_cycle;
   logic [31:0] words[$];
@@ -896,7 +896,8 @@ class i3c_monitor extends uvm_monitor;
         in_reset=1; continue;
       end
       in_reset=0;
-      if(cfg.decode_limit && active_items.size() && sdr_error_detector==null &&
+      if(cfg.decode_limit && active_items.size() &&
+         (sdr_error_detector==null || (frame!=null && frame.sdr_error==i3c_topology_pkg::SDR_ERROR_CE2)) &&
          cycle_count-active_items[0].start_cycle>=cfg.decode_limit)
         terminate_partial(0,"timeout");
       pkt=i3c_sample::type_id::create("pkt");
@@ -1020,7 +1021,7 @@ class i3c_monitor extends uvm_monitor;
 
   `include "i3c_hdr_bt_monitor.svh"
 
-  function void start_sdr_error(input i3c_topology_pkg::sdr_target_error_t fault,input i3c_sample p);
+  function void start_sdr_error(input i3c_topology_pkg::sdr_error_t fault,input i3c_sample p);
     frame.sdr_error=fault;
     frame.malformed=1;
     frame.reason=fault.name();
@@ -1035,7 +1036,8 @@ class i3c_monitor extends uvm_monitor;
     if(sdr_error_detector!=null) begin
       if(sdr_error_detector.observe(p.scl,p.sda_in,$realtime,cfg.sdr_hdr_exit_min_hold))
         frame.sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_HDR_EXIT;
-      else if(cfg.sdr_idle_recovery_enable && p.scl===1 && p.sda_in===1 &&
+      else if(frame.sdr_error!=i3c_topology_pkg::SDR_ERROR_CE2 &&
+              cfg.sdr_idle_recovery_enable && p.scl===1 && p.sda_in===1 &&
               $realtime-sdr_error_detector.last_edge>60us)
         frame.sdr_recovery=i3c_topology_pkg::SDR_RECOVERY_IDLE;
       if(frame.sdr_recovery!=i3c_topology_pkg::SDR_RECOVERY_NONE) begin
@@ -1122,6 +1124,10 @@ class i3c_monitor extends uvm_monitor;
       frame.address=shift[7:1];
       frame.ten_bit=0;
       if(frame.ten_bit && shift[0] && prior_ten) frame.address=prior_address;
+      if(cfg.observe_sdr_controller_errors && shift===8'hfc && value===1'b1) begin
+        start_sdr_error(i3c_topology_pkg::SDR_ERROR_CE2,p);
+        return;
+      end
       if(cfg.observe_sdr_target_errors && !observed_entdaa_session &&
          i3c_topology_pkg::te0_header(shift)) begin
         start_sdr_error(i3c_topology_pkg::SDR_ERROR_TE0,p);
