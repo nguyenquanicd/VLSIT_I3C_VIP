@@ -26,6 +26,130 @@ task automatic assert_handoff_role(input time cas,output bit asserted_role);
   end else event_tail('0,'0,0,0,observed,discarded,event_status);
 endtask
 
+// Model loss of controller drive on an idle bus and track a successor's activity.
+function automatic bit suspend_controller_for_dbr();
+  if(rst_n!==1 || !shared_handoff || !controller_role_active || role_transition ||
+     pass_back_armed || observed_scl!==1 || sda_in!==1) return 0;
+  dbr_activity_seen=0;
+  dbr_suspended=1;
+  controller_role_active=0;
+  scl_drive_enabled=0;
+  od_pullup_enabled=0;
+  return 1;
+endfunction
+
+function automatic bit resume_controller_after_dbr();
+  if(rst_n!==1 || !dbr_suspended) return 0;
+  dbr_suspended=0;
+  if(dbr_activity_seen || observed_scl!==1 || sda_in!==1) return 0;
+  scl=1;
+  sda_oe=0;
+  scl_drive_enabled=1;
+  od_pullup_enabled=1;
+  controller_role_active=1;
+  return 1;
+endfunction
+
+// Probe a dead bus or observe a Target's SDA START request. The SCL output
+// stays disconnected until the takeover deadline and final pin check.
+task automatic recover_dead_bus(input bit observe_target_start,input time start_window,
+    input topology prior_topology,output dbr_status_t status,output bit roster_adopted,
+    input time tcas_max=50ms,input time takeover_delay=0);
+  bit finished,start_seen,clock_response;
+  status=DBR_BAD_ARGUMENT;
+  roster_adopted=0;
+  if(!shared_handoff || controller_role_active || scl_drive_enabled || role_transition ||
+     pass_back_armed || dbr_suspended || !tcas_max || (observe_target_start && !start_window)) return;
+  if(rst_n!==1) begin status=DBR_RESET; return; end
+  role_transition=1;
+  fork begin
+    fork
+      begin
+        if(observe_target_start) begin
+          fork begin
+            fork
+              begin
+                do @(negedge sda_in); while(sda_in!==1'b0 || observed_scl!==1'b1);
+                start_seen=1;
+              end
+              #(start_window);
+            join_any
+            disable fork;
+          end join
+          status=DBR_NO_START;
+        end else if(observed_scl===1 && sda_in===1) begin
+          sda_out=0;
+          handoff_probe=1;
+          sda_oe=1;
+          #1ps;
+          start_seen=sda_in===0;
+          status=DBR_BUS_INVALID;
+        end else status=DBR_BUS_INVALID;
+
+        if(start_seen) begin
+          fork begin
+            fork
+              begin
+                wait(observed_scl!==1 || sda_in!==0);
+                clock_response=1;
+                status=observed_scl===0?DBR_CLOCKED:DBR_BUS_INVALID;
+              end
+              #(tcas_max);
+            join_any
+            disable fork;
+          end join
+          if(!clock_response) begin
+            if(takeover_delay) begin
+              fork begin
+                fork
+                  begin
+                    wait(observed_scl!==1 || sda_in!==0);
+                    clock_response=1;
+                  end
+                  #(takeover_delay);
+                join_any
+                disable fork;
+              end join
+            end
+            status=DBR_LOST;
+            if(!clock_response && observed_scl===1 && sda_in===0) begin
+              bit asserted_role;
+              sda_out=0;
+              sda_oe=1;
+              scl=0;
+              scl_drive_enabled=1;
+              od_pullup_enabled=1;
+              handoff_probe=0;
+              assert_handoff_role(0,asserted_role);
+              if(asserted_role) begin
+                controller_role_active=1;
+                capabilities.delete();
+                active_endxfer.delete();
+                group_members.delete();
+                roster_adopted=adopt_handoff_topology(prior_topology);
+                status=DBR_TAKEN;
+              end else status=DBR_BUS_INVALID;
+            end
+          end
+        end
+        finished=1;
+      end
+      wait(rst_n!==1);
+    join_any
+    disable fork;
+  end join
+  if(!finished || rst_n!==1) begin
+    reset_handoff_role();
+    status=DBR_RESET;
+  end else if(status!=DBR_TAKEN) begin
+    scl_drive_enabled=0;
+    od_pullup_enabled=0;
+    idle();
+  end
+  handoff_probe=0;
+  role_transition=0;
+endtask
+
 // The secondary arms this listener before the active controller sends GETACCCR.
 task automatic await_controller_role(input time turnaround,lock_time,cas,
     input bit start_automatically,output int unsigned status);

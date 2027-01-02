@@ -7,6 +7,8 @@ class i3c_cfg extends uvm_object;
   bit [7:0] hdr_bt_bus_format=0;
   int unsigned hdr_bt_max_edges=65536;
   time hdr_ddr_boundary_min_hold=0;
+  bit observe_dead_bus=0;
+  time dead_bus_threshold=50ms;
   int unsigned max_cycles=200000;
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;
@@ -16,6 +18,8 @@ class i3c_cfg extends uvm_object;
     if(decode_hdr_bt && (!i3c_topology_pkg::valid_hdr_bt_format(hdr_bt_bus_format) ||
        hdr_bt_max_edges<56))
       `uvm_fatal("I3C_VIP_CFG","Invalid HDR-BT capture coding or edge capacity")
+    if(observe_dead_bus && !dead_bus_threshold)
+      `uvm_fatal("I3C_VIP_CFG","Dead-bus observation requires a positive threshold")
   endfunction
   function new(string name="i3c_cfg"); super.new(name); endfunction
 endclass

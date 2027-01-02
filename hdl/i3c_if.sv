@@ -18,6 +18,7 @@ interface i3c_if(input logic clk, rst_n);
   bit shared_handoff,reset_controller_role;
   bit controller_role_active,scl_drive_enabled,od_pullup_enabled;
   bit handoff_probe,role_transition;
+  bit dbr_suspended,dbr_activity_seen;
   bit pass_back_armed,borrowed_role_work_active;
   bit borrowed_role_done;
   topology updated_return_topology;
@@ -26,10 +27,13 @@ interface i3c_if(input logic clk, rst_n);
   wire observed_scl=(shared_handoff || hdr_bt_resolved_clock)?scl_bus_in:scl;
   wire scl_pin_oe=(!shared_handoff || scl_drive_enabled) && !hdr_bt_clock_released;
   wire shared_sda_oe=sda_oe && (scl_drive_enabled || handoff_probe);
+  always @(observed_scl or sda_in)
+    if(dbr_suspended && (observed_scl!==1'b1 || sda_in!==1'b1)) dbr_activity_seen=1;
 
   task automatic reset_handoff_role();
     idle();
     role_transition=0; handoff_probe=0;
+    dbr_suspended=0; dbr_activity_seen=0;
     pass_back_armed=0; borrowed_role_work_active=0;
     borrowed_role_done=0; updated_return_topology=null;
     controller_role_active=reset_controller_role;

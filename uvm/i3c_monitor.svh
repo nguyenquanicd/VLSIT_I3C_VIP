@@ -4,6 +4,8 @@ class i3c_transfer extends uvm_sequence_item;
   time started,finished;
   realtime sdr_ack_ns,sdr_first_t_ns;
   bit aborted_by_reset,malformed;
+  bit dead_bus_candidate;
+  realtime dead_bus_wait_ns;
   longint unsigned start_cycle;
   logic [31:0] words[$];
   bit hdr,hdr_bt;
@@ -337,6 +339,8 @@ class i3c_transfer extends uvm_sequence_item;
     sdr_ack_ns=source.sdr_ack_ns; sdr_first_t_ns=source.sdr_first_t_ns;
     aborted_by_reset=source.aborted_by_reset;
     malformed=source.malformed;
+    dead_bus_candidate=source.dead_bus_candidate;
+    dead_bus_wait_ns=source.dead_bus_wait_ns;
     start_cycle=source.start_cycle;
     target_identity=source.target_identity; identity_confirmed=source.identity_confirmed;
     observed_ccc=source.observed_ccc; observed_defining=source.observed_defining;
@@ -383,6 +387,8 @@ class i3c_transfer extends uvm_sequence_item;
     if(group_addressed!=other.group_addressed || target_reset_pattern!=other.target_reset_pattern ||
        observed_group_members!=other.observed_group_members || reset_targets!=other.reset_targets ||
        assigned_group!==other.assigned_group) return 0;
+    if(dead_bus_candidate!=other.dead_bus_candidate ||
+       dead_bus_wait_ns!=other.dead_bus_wait_ns) return 0;
     if(words!==other.words) return 0;
     if(hdr!==other.hdr || hdr_bt!=other.hdr_bt) return 0;
     if(hdr_ddr_phase!=other.hdr_ddr_phase) return 0;
@@ -447,6 +453,8 @@ class i3c_transfer extends uvm_sequence_item;
       text={text,$sformatf(" assigned_group=%02h",assigned_group)};
     if(target_reset_pattern)
       text={text,$sformatf(" reset_invalidated=%032h",reset_targets)};
+    if(dead_bus_candidate)
+      text={text,$sformatf(" dead_bus_wait_ns=%0.3f",dead_bus_wait_ns)};
     text={text," ",reason};
     return text;
   endfunction
@@ -485,6 +493,10 @@ class i3c_transfer extends uvm_sequence_item;
     recorder.record_field("observed_group_members",observed_group_members,$bits(observed_group_members),UVM_HEX);
     recorder.record_field("assigned_group",assigned_group,$bits(assigned_group),UVM_HEX);
     recorder.record_field("target_reset_pattern",target_reset_pattern,$bits(target_reset_pattern),UVM_BIN);
+    if(dead_bus_candidate) begin
+      recorder.record_field("dead_bus_candidate",1,1,UVM_BIN);
+      recorder.record_string("dead_bus_wait_ns",$sformatf("%0.3f",dead_bus_wait_ns));
+    end
     recorder.record_field("reset_targets",reset_targets,$bits(reset_targets),UVM_HEX);
     if(hdr_bt) begin
       recorder.record_string("hdr_bt_status",hdr_bt_status.name());
@@ -619,7 +631,7 @@ class i3c_monitor extends uvm_monitor;
     logic [7:0] cmd,selector;
     da_t addr,dest;
     binding_t entry;
-    if(item.aborted_by_reset || item.target_reset_pattern) return;
+    if(item.aborted_by_reset || item.target_reset_pattern || item.dead_bus_candidate) return;
     if(item.hdr_bt) begin track_hdr_bt_groups(item); return; end
     if(item.hdr) begin
       if(item.hdr_ddr_phase!=i3c_topology_pkg::DDR_PRIVATE) track_hdr_ddr_ccc(item);
@@ -838,7 +850,28 @@ class i3c_monitor extends uvm_monitor;
       watch_target_reset();
       watch_hdr_ddr();
       if(cfg.decode_hdr_bt) watch_hdr_bt();
+      if(cfg.observe_dead_bus) watch_dead_bus();
     join
+  endtask
+
+  task watch_dead_bus();
+    forever begin
+      realtime requested_at;
+      @(negedge cfg.vif.sda_in);
+      if(cfg.vif.rst_n!==1 || ddr_mode || bt_mode ||
+         cfg.vif.observed_scl!==1 || cfg.vif.sda_in!==0) continue;
+      requested_at=$realtime;
+      wait(cfg.vif.observed_scl!==1 || cfg.vif.sda_in!==0 || cfg.vif.rst_n!==1);
+      if(cfg.vif.rst_n===1 && cfg.vif.observed_scl===0 &&
+         $realtime-requested_at>=cfg.dead_bus_threshold) begin
+        transfer_t item;
+        item=begin_transfer("dead_bus_candidate");
+        item.started=time'(requested_at);
+        item.dead_bus_candidate=1;
+        item.dead_bus_wait_ns=$realtime-requested_at;
+        publish(item);
+      end
+    end
   endtask
 
   task collect_samples();

@@ -10,6 +10,10 @@ package i3c_topology_pkg;
   typedef bit [6:0] address_t;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
+  typedef enum {
+    DBR_TAKEN, DBR_BAD_ARGUMENT, DBR_NO_START, DBR_CLOCKED,
+    DBR_LOST, DBR_BUS_INVALID, DBR_RESET
+  } dbr_status_t;
   function automatic bit hdr_ccc_prohibited(input logic [7:0] opcode);
     return opcode inside {8'h06,8'h07,8'h0b,[8'h20:8'h27],8'h29,
                           [8'h86:8'h88],8'h8d,8'h91};

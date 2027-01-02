@@ -51,6 +51,7 @@ class i3c_transfer_coverage extends uvm_subscriber #(i3c_transfer);
     modes=new();
   endfunction
   virtual function void write(item_t t);
+    if(t.dead_bus_candidate) return;
     outcomes.sample(t.aborted_by_reset,t.malformed);
     if(t.aborted_by_reset || t.malformed) return;
     modes.sample(t,t.words.size());
