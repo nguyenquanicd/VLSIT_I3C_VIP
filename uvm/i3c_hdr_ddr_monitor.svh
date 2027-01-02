@@ -117,6 +117,22 @@ function void finish_ddr_frame(bit restart);
       end
     end else if(!frame.rejected) ddr_framing_error("Missing HDR-DDR CCC command word");
   end
+  if(!frame.malformed && !frame.terminated && frame.has_crc &&
+     frame.observed_ccc inside {i3c_topology_pkg::MLANE_BCAST,i3c_topology_pkg::MLANE_DIRECT} &&
+     !(frame.hdr_ddr_phase==i3c_topology_pkg::DDR_CCC_INDICATOR && frame.observed_ccc[7])) begin
+    logic [7:0] bytes_q[$];
+    int length;
+    if(frame.read_en) begin
+      if(!frame.get_hdr_ddr_ccc_payload(bytes_q))
+        ddr_framing_error("Invalid HDR-DDR MLANE query payload");
+      length=bt_ccc_logical_length(frame.observed_ccc,bytes_q.size(),frame.observed_defining);
+    end else length=i3c_topology_pkg::mlane_set_length(frame.observed_defining,0);
+    if(length<0 || !frame.get_hdr_ddr_ccc_payload(bytes_q,length))
+      ddr_framing_error("Invalid HDR-DDR MLANE payload length or padding");
+    else if(frame.observed_defining===i3c_topology_pkg::ML_HDR_BT && bytes_q.size()==1 &&
+            !i3c_topology_pkg::valid_hdr_bt_format(bytes_q[0]))
+      ddr_framing_error("Invalid HDR-DDR MLANE format byte");
+  end
   publish(frame);
   frame=null;
 endfunction

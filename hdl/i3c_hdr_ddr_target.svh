@@ -29,6 +29,9 @@ function automatic int hdr_ddr_write_length(input octet_t opcode,selector,input 
   key={opcode,selector};
   if(hdr_ddr_ccc_writes.exists(key))
     return !group_match || hdr_ddr_ccc_writes[key].allow_group ? int'(hdr_ddr_ccc_writes[key].bytes) : -1;
+  if(opcode inside {MLANE_BCAST,MLANE_DIRECT})
+    return mlane_enabled && (!group_match || separate_group_ml)?
+           mlane_set_length(selector,group_match):-1;
   if(opcode inside {ENDXFER_BCAST,ENDXFER_DIRECT})
     return supports_endxfer_selector(0,selector)?1:-1;
   if(opcode inside {8'h2a,RSTACT_DIRECT})
@@ -62,6 +65,7 @@ function automatic packet hdr_ddr_read_reply(input octet_t opcode,selector);
     return reply;
   end
   case(opcode)
+    MLANE_DIRECT: if(can_read_mlane(selector)) reply=read_mlane(selector);
     ENDXFER_DIRECT: if(supports_endxfer_selector(1,selector)) begin
       reply=new();
       reply.data.push_back(selector==ENDXFER_SETUP?staged_setting:active_setting);
@@ -102,6 +106,12 @@ function automatic void apply_hdr_ddr_ccc_write(input packet notice,input octet_
     input bit broadcast,input address_t address);
   if(hdr_ddr_ccc_writes.exists({opcode,selector})) return;
   case(opcode)
+    MLANE_BCAST,MLANE_DIRECT: begin
+      logic [7:0] format;
+      format=notice.data.size()?notice.data[0][7:0]:8'h00;
+      if(!apply_mlane_format(broadcast,!broadcast && group_addresses[address],address,selector,format))
+        notice.code=2;
+    end
     8'h00,8'h01,8'h80,8'h81: begin
       if(notice.data[0][7:0]&8'hf4) notice.code=2;
       else apply_target_event_mask(notice.data[0][7:0],!opcode[0]);

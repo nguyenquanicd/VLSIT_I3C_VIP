@@ -78,12 +78,30 @@ task automatic hdr_ddr_ccc_chain(input ddr_ccc_t commands[$],
     if(commands[i].opcode[7]) begin
       if(!commands[i].endpoints.size() || commands[i].broadcast_data.size()) return;
     end else if(commands[i].endpoints.size()) return;
+    if(commands[i].opcode==MLANE_BCAST) begin
+      int bytes;
+      bytes=mlane_set_length(commands[i].defining_byte,0);
+      if(bytes<0 || commands[i].broadcast_data.size()!=bytes ||
+         (bytes && !valid_hdr_bt_format(commands[i].broadcast_data[0]))) return;
+    end
     for(int j=0;j<commands[i].endpoints.size();j++) begin
+      ddr_ccc_endpoint_t endpoint;
+      endpoint=commands[i].endpoints[j];
       if(!legal_da(commands[i].endpoints[j].address)) return;
       if(commands[i].endpoints[j].read_en) begin
         if(!commands[i].endpoints[j].read_bytes || commands[i].endpoints[j].data.size() ||
            group_members.exists(commands[i].endpoints[j].address)) return;
       end else if(commands[i].endpoints[j].read_bytes) return;
+      if(commands[i].opcode==MLANE_DIRECT) begin
+        if(endpoint.read_en) begin
+          if(!mlane_get_selector(commands[i].defining_byte)) return;
+        end else begin
+          int bytes;
+          bytes=mlane_set_length(commands[i].defining_byte,group_members.exists(endpoint.address));
+          if(bytes<0 || endpoint.data.size()!=bytes || (bytes && !valid_hdr_bt_format(endpoint.data[0])))
+            return;
+        end
+      end
     end
   end
   foreach(following[i]) begin

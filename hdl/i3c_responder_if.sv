@@ -482,27 +482,39 @@ endfunction
     return reply;
   endfunction
 
-  function automatic void write_mlane(input packet q,input bit broadcast,group_match);
-    octet_t format;
-    int first;
-    first=broadcast?2:0;
-    q.meta=broadcast?MLANE_BCAST:MLANE_DIRECT;
-    q.side.push_back(mlane_selector);
-    if(q.code) return;
-    if(mlane_selector===ML_RESET && q.data.size()==first && !group_match) format=0;
-    else if(mlane_selector===ML_HDR_BT && q.data.size()==first+1 &&
-            valid_hdr_bt_format(q.data[first][7:0])) format=q.data[first][7:0];
-    else begin q.code=2; return; end
-    if(!hdr_bt_formats[format] ||
-       (!broadcast && (group_match || hdr_bt_dynamic_format[7:3]!=0) &&
-        hdr_bt_dynamic_format[7:3]!=format[7:3])) begin q.code=2; return; end
-    if(group_match) hdr_bt_group_formats[q.address[6:0]]=format;
+  function automatic bit can_read_mlane(input logic [7:0] selector);
+    return mlane_enabled && mlane_get_selector(selector) &&
+           (selector!=ML_GROUP_CAPS || group_capacity!=0) &&
+           (selector!=ML_GROUP_REPORT || separate_group_ml);
+  endfunction
+
+  function automatic bit apply_mlane_format(input bit broadcast,group_match,
+      input address_t address,input octet_t selector,input logic [7:0] format);
+    if(!valid_hdr_bt_format(format) || !hdr_bt_formats[format] ||
+       (selector!=ML_RESET && !broadcast && (group_match || hdr_bt_dynamic_format[7:3]!=0) &&
+        hdr_bt_dynamic_format[7:3]!=format[7:3])) return 0;
+    if(group_match) hdr_bt_group_formats[address]=format;
     else begin
-      if(broadcast || format[7:3]!=hdr_bt_dynamic_format[7:3] || mlane_selector==ML_RESET)
+      if(broadcast || format[7:3]!=hdr_bt_dynamic_format[7:3] || selector==ML_RESET)
         foreach(hdr_bt_group_formats[g])
           hdr_bt_group_formats[g]=broadcast?format:common_hdr_bt_format(format);
       hdr_bt_dynamic_format=format;
     end
+    return 1;
+  endfunction
+
+  function automatic void write_mlane(input packet q,input bit broadcast,group_match);
+    int first,length;
+    logic [7:0] format;
+    first=broadcast?2:0;
+    q.meta=broadcast?MLANE_BCAST:MLANE_DIRECT;
+    q.side.push_back(mlane_selector);
+    if(q.code) return;
+    length=mlane_set_length(mlane_selector,group_match);
+    if(length<0 || q.data.size()!=first+length) begin q.code=2; return; end
+    format=length?q.data[first][7:0]:8'h00;
+    if(!apply_mlane_format(broadcast,group_match,q.address[6:0],mlane_selector,format))
+      q.code=2;
   endfunction
 
   function automatic bit group_ccc_read_target(input bit [7:0] header);

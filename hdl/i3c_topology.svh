@@ -138,6 +138,15 @@ package i3c_topology_pkg;
   localparam octet_t MLANE_BCAST=8'h2d, MLANE_DIRECT=8'h9d;
   localparam octet_t ML_FORMATS=8'hff, ML_RESET=8'h7f, ML_HDR_BT=8'h23;
   localparam octet_t ML_GROUP_CAPS=8'h9b, ML_GROUP_REPORT=8'h9c;
+  function automatic int mlane_set_length(input logic [7:0] selector,input bit group_address);
+    if(selector===ML_HDR_BT) return 1;
+    if(selector===ML_RESET && !group_address) return 0;
+    return -1;
+  endfunction
+
+  function automatic bit mlane_get_selector(input logic [7:0] selector);
+    return selector inside {ML_FORMATS,ML_HDR_BT,ML_GROUP_CAPS,ML_GROUP_REPORT};
+  endfunction
   typedef bit [255:0] ml_formats_t;
   typedef struct packed {
     address_t addr;

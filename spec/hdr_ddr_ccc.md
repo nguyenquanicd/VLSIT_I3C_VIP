@@ -44,4 +44,15 @@ After the SDR sampler detects ENTHDR0, the UVM monitor observes both SCL edges a
 
 `words` retains the 16-bit wire Data Words. Call `get_hdr_ddr_ccc_payload` to skip the Indicator's command word and retrieve payload bytes from a complete successful segment. Pass the expected logical byte count to validate and remove padding. With `track_addresses` enabled, the monitor also uses successful group, topology and identity CCC observations to update its inventory. Set `hdr_ddr_boundary_min_hold` on the monitor configuration to filter shorter boundary candidates if needed.
 
-Use SDR for GETPID and other CCCs prohibited in HDR mode. Runtime qualification is deferred. Built-in MLANE CCC dispatch across HDR modes remains open.
+## MLANE in HDR-DDR
+
+Set `mlane_enabled` on the target to use its HDR-BT lane configuration through an HDR-DDR CCC. The control exchange uses the single HDR-DDR data lane. The configuration applies to subsequent HDR-BT traffic.
+
+- For Broadcast Set, use `MLANE_BCAST` and pass the logical payload in `broadcast_data`.
+- For Direct Set, use `MLANE_DIRECT` with write endpoints. Defining Byte `ML_HDR_BT` takes one format byte. For a group address, use a format and coding supported by every member, and enable separate group configurations on each target.
+- For Reset ML, use Defining Byte `ML_RESET` with an empty logical payload on Broadcast or Direct Set to a dynamic address. Reset selects the default format for the target and its configured groups.
+- For Direct Get, use `MLANE_DIRECT` with read endpoints and Defining Byte `ML_FORMATS`, `ML_HDR_BT`, `ML_GROUP_CAPS` or `ML_GROUP_REPORT`. Set `read_bytes` to the expected logical response length. The read uses HDR-DDR framing and does not perform the SDR additional-lane probe.
+
+The responder changes lane configuration after the CCC passes length, parity and CRC checks. The monitor checks MLANE payload lengths and padding, including the zero Data Word used for a zero-byte Direct Set.
+
+Use SDR for GETPID and other CCCs prohibited in HDR mode. Runtime qualification is deferred.
