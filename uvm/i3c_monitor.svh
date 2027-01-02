@@ -898,7 +898,8 @@ class i3c_monitor extends uvm_monitor;
       in_reset=0;
       if(cfg.decode_limit && active_items.size() &&
          (sdr_error_detector==null || (frame!=null && frame.sdr_error==i3c_topology_pkg::SDR_ERROR_CE2)) &&
-         (frame==null || frame.sdr_error!=i3c_topology_pkg::SDR_ERROR_TE4) &&
+         (frame==null || !(frame.sdr_error inside {i3c_topology_pkg::SDR_ERROR_TE2,
+                                                  i3c_topology_pkg::SDR_ERROR_TE4})) &&
          cycle_count-active_items[0].start_cycle>=cfg.decode_limit)
         terminate_partial(0,"timeout");
       pkt=i3c_sample::type_id::create("pkt");
@@ -920,6 +921,7 @@ class i3c_monitor extends uvm_monitor;
   int count,octets,segment;
   bit in_daa;
   bit observed_entdaa_session;
+  bit observed_sdr_ccc,te2_hold_until_stop;
   i3c_topology_pkg::sdr_exit_detector sdr_error_detector;
   int identity_bits;
   bit entering_hdr,ddr_mode,entering_bt,bt_mode;
@@ -938,6 +940,7 @@ class i3c_monitor extends uvm_monitor;
     ddr_restart_pulse=0; ddr_ccc_mode=0; ddr_direct_valid=0;
     ddr_ccc_opcode='x; ddr_ccc_selector='x;
     observed_entdaa_session=0; sdr_error_detector=null;
+    observed_sdr_ccc=0; te2_hold_until_stop=0;
     in_daa=0; identity_bits=0; frame=null; last_scl=1; last_sda=1; prior_ten=0; segment=0;
   endfunction
 
@@ -1085,6 +1088,8 @@ class i3c_monitor extends uvm_monitor;
     end
     last_scl=p.scl; last_sda=value;
     if(frame!=null && frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE4 && !stop_seen) return;
+    if(frame!=null && frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE2 &&
+       !stop_seen && (!start_seen || te2_hold_until_stop)) return;
     // A controller taking an offered continuation low during the ninth
     // clock terminates this read. A later STOP or Sr closes the segment.
     if(start_seen && frame!=null && frame.read_en && !in_daa && octets>1 &&
@@ -1096,7 +1101,7 @@ class i3c_monitor extends uvm_monitor;
       if(start_seen && frame==null && !segment) clear_reset_selection();
       if(frame!=null) begin
         frame.repeated_end=start_seen;
-        if(frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE6)
+        if(frame.sdr_error inside {i3c_topology_pkg::SDR_ERROR_TE2,i3c_topology_pkg::SDR_ERROR_TE6})
           frame.sdr_recovery=start_seen?i3c_topology_pkg::SDR_RECOVERY_RESTART:
                                        i3c_topology_pkg::SDR_RECOVERY_STOP;
         if(frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE4)
@@ -1113,14 +1118,14 @@ class i3c_monitor extends uvm_monitor;
       if(stop_seen) begin
         clear_reset_selection();
         pending_ccc='x; pending_defining='x;
-        in_daa=0; observed_entdaa_session=0; prior_ten=0; segment=0;
+        in_daa=0; observed_entdaa_session=0; observed_sdr_ccc=0; prior_ten=0; segment=0;
         return;
       end
       frame=begin_transfer("segment"); frame.segment=segment;
       frame.restarted=segment!=0; count=0; octets=0; shift=0; return;
     end
     if(frame==null || !rise) return;
-    if(frame.sdr_error==i3c_topology_pkg::SDR_ERROR_TE6) return;
+    if(frame.sdr_error inside {i3c_topology_pkg::SDR_ERROR_TE2,i3c_topology_pkg::SDR_ERROR_TE6}) return;
     if(cfg.observe_sdr_target_contention && !observed_entdaa_session &&
        frame.header_ack===1 && octets>0 && count<8 &&
        cfg.vif.mon.target_sda_observe_oe===1 &&
@@ -1140,6 +1145,7 @@ class i3c_monitor extends uvm_monitor;
     if(count<8) begin shift[7-count]=value; count++; return; end
     if(!octets) begin
       if(shift!==8'hfd) in_daa=0;
+      if(shift===8'hfc) observed_sdr_ccc=0;
       frame.header=shift; frame.read_en=shift[0]; frame.header_ack=!value;
       frame.sdr_ack_ns=$realtime;
       frame.address=shift[7:1];
@@ -1170,10 +1176,20 @@ class i3c_monitor extends uvm_monitor;
           start_sdr_error(i3c_topology_pkg::SDR_ERROR_TE1,p);
           return;
         end
+        if(!$isunknown(shift) && value===~^shift) observed_sdr_ccc=1;
         if(shift===8'h07 && value===~^shift) begin
           in_daa=1;
           observed_entdaa_session=1;
         end
+      end
+      if(cfg.observe_sdr_target_errors && !frame.read_en && frame.header_ack===1 &&
+         ($isunknown(shift) || value!==~^shift)) begin
+        frame.sdr_error=i3c_topology_pkg::SDR_ERROR_TE2;
+        frame.malformed=1;
+        frame.reason="SDR write-data parity";
+        te2_hold_until_stop=frame.header===8'hfc ||
+                            (observed_sdr_ccc && !cfg.te2_preserve_direct_ccc);
+        return;
       end
       if(in_daa && frame.header==8'hfd && octets==1 && (^shift)!==1) begin
         frame.malformed=1; frame.reason="ENTDAA address parity";

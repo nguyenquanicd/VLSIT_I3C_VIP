@@ -722,6 +722,7 @@ endfunction
 
   bit sdr_idle_recovery_enable;
   bit te6_monitor_enable=0;
+  bit te2_preserve_direct_ccc=0;
   bit sdr_read_data_driving=0;
   time sdr_hdr_exit_min_hold=0;
   bit sdr_recovery_active,sdr_entdaa_session;
@@ -1124,7 +1125,7 @@ endfunction
       bit restart,enter_hdr,read_turnaround,private_regs,private_sdr,group_match;
       bit enter_bt,address_selected,wake_nack,bridge_match,route_match,static_route_manager;
       bit virtual_alias,virtual_direct,virtual_manager,suppress_virtual_notice;
-      bit direct_read_segment,pending_sdr_selected;
+      bit direct_ccc_segment,pending_sdr_selected,te2_hold_until_stop;
       bit [2:0] virtual_type;
       octet_t route_id;
       enter_hdr=0; enter_bt=0;
@@ -1261,7 +1262,7 @@ endfunction
       private_sdr=assigned && (h[7:1]==dynamic_addr || group_match) &&
                   h[7:1]!=7'h7e && !direct_pending;
       private_regs=register_mode && private_sdr;
-      direct_read_segment=h[0] && direct_pending && h[7:1]!=7'h7e;
+      direct_ccc_segment=direct_pending && h[7:1]!=7'h7e;
       if(bridge_match) begin
         q.meta=0;
         q.side.push_back(32'(bridge_endpoint_id[h[7:1]]));
@@ -1393,6 +1394,11 @@ endfunction
                 q.sdr_error=SDR_ERROR_TE1;
                 break;
               end
+              q.sdr_error=SDR_ERROR_TE2;
+              q.side.push_back({23'b0,v,sda});
+              te2_hold_until_stop=(h===8'hfc) || (direct_ccc_segment && !te2_preserve_direct_ccc);
+              sdr_recovery_active=1;
+              break;
             end
             if((q.meta inside {SETBRGTGT,SETROUTE} && q.data.size()==766) ||
                (route_match && q.data.size()>=route_max_bytes)) q.code=2;
@@ -1454,6 +1460,8 @@ endfunction
           forever begin
             @(sda);
             if(scl===1 && !read_turnaround && !(te6_monitor_enable && sdr_read_data_driving) &&
+               (!te2_hold_until_stop || sda===1'b1) &&
+               (q.sdr_error!=SDR_ERROR_TE2 || !$isunknown(sda)) &&
                (!$isunknown(sda) || q.sdr_error!=SDR_ERROR_TE6)) begin
               restart=!sda;
               break;
@@ -1469,12 +1477,13 @@ endfunction
         recover_sdr_target(q,SDR_ERROR_TE1);
         return;
       end
-      if(q.sdr_error==SDR_ERROR_TE6) begin
+      if(q.sdr_error inside {SDR_ERROR_TE2,SDR_ERROR_TE6}) begin
         if(getstatus_enable && assigned) status_protocol_error=1;
         q.id=h;
         q.sdr_recovery=restart?SDR_RECOVERY_RESTART:SDR_RECOVERY_STOP;
         sdr_recovery_active=0;
-        direct_pending=restart && direct_read_segment;
+        q.count=q.data.size();
+        direct_pending=restart && direct_ccc_segment;
         notify_request(q);
         if(restart) continue;
         return;

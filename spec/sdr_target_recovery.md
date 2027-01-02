@@ -15,6 +15,14 @@ The target request mailbox publishes a completed recovery with `sdr_error` and `
 
 Enable `observe_sdr_target_errors` in the UVM monitor to report the same patterns from bus samples. Use it after address assignment, when TE0 rules apply. Match the monitor's `sdr_idle_recovery_enable` and `sdr_hdr_exit_min_hold` to the target profile. A recovery observation retains the original failing segment, sets `malformed`, and identifies how the decoder returned to SDR. The monitor clock must resolve the bus transitions.
 
+## TE2 write-data parity
+
+For a private write, an invalid data T-bit or an unknown data byte aborts the segment. The responder ignores the remaining data and resumes at STOP or Repeated START. The failed segment does not commit its queued register or routed writes. A parity error on the first CCC code after 7Eh/W still uses TE1.
+
+For CCC write data, the responder defaults to discarding the remainder until STOP. Set `te2_preserve_direct_ccc` to retain a valid Direct CCC context and accept a following Repeated START. A failed broadcast-address payload, including a damaged Defining Byte before a selector, always waits for STOP. These recovery choices follow [I3C Basic v1.2 section 4.3.8.1.3](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=166).
+
+The request mailbox reports `SDR_ERROR_TE2` and the boundary that ended recovery. Its data queue contains the prefix received before the corrupt byte. The final sideband entry holds the failing byte in bits 8:1 and the observed T-bit in bit 0. The passive monitor preserves the failing byte and T-bit in its normal capture and reports the recovery boundary. Enable `observe_sdr_target_errors` and match `te2_preserve_direct_ccc` between the responder and monitor.
+
 ## TE6 read-data contention
 
 Set `te6_monitor_enable` on the responder to detect [TE6 in I3C Basic v1.2 section 4.3.8.1.7](https://www.unibog.com/pdfs/resources/MIPI-I3C-Basic-Specification-v1-2-public-edition.pdf#page=167). During a private or Direct CCC read, the responder compares each driven data bit against resolved SDA at the rising edge of SCL. On a mismatch, it releases SDA and any active MLANE probe lanes at the following falling edge, then waits for STOP or Repeated START. A Repeated START can continue a Direct CCC with its cached command. A STOP closes that context.

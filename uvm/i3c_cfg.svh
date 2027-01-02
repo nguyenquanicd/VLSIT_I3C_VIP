@@ -12,6 +12,7 @@ class i3c_cfg extends uvm_object;
   bit observe_sdr_target_errors=0,sdr_idle_recovery_enable=0;
   bit observe_sdr_controller_errors=0;
   bit observe_sdr_target_contention=0;
+  bit te2_preserve_direct_ccc=0;
   time sdr_hdr_exit_min_hold=0;
   int unsigned max_cycles=200000;
   int unsigned drain_time_ns=0,decode_limit=200000;
