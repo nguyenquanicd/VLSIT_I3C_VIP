@@ -11,6 +11,40 @@ package i3c_topology_pkg;
   typedef bit [7:0] octet_t;
   typedef octet_t payload_t[$];
   typedef struct {
+    address_t address;
+    bit read_en;
+    payload_t data;
+    int unsigned read_bytes;
+  } ddr_ccc_endpoint_t;
+
+  typedef struct {
+    octet_t opcode;
+    octet_t defining_byte;
+    payload_t broadcast_data;
+    ddr_ccc_endpoint_t endpoints[$];
+  } ddr_ccc_t;
+
+  typedef struct {
+    address_t address;
+    octet_t opcode;
+    bit write_ack, early_write_end, crc_after_stop;
+    int unsigned max_read_words;
+    bit [15:0] words[$];
+  } ddr_private_t;
+
+  typedef enum {DDR_CCC_INDICATOR, DDR_CCC_SELECTOR, DDR_CCC_END, DDR_PRIVATE}
+    ddr_phase_t;
+
+  typedef struct {
+    ddr_phase_t phase;
+    address_t address;
+    octet_t opcode;
+    bit read_en;
+    int unsigned status;
+    payload_t data;
+  } ddr_ccc_result_t;
+
+  typedef struct {
     logic [6:0] source;
     logic [7:0] mdb;
     logic [7:0] context_bytes[$];

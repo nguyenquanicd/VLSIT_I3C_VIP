@@ -76,6 +76,7 @@ interface i3c_if(input logic clk, rst_n);
   i3c_checker u_checker(.clk(clk),.rst_n(rst_n),.scl(observed_scl),
     .sda_out(sda_out),.sda_oe(shared_handoff?shared_sda_oe:sda_oe),.sda_in(sda_in));
   `include "i3c_block.svh"
+  `include "i3c_hdr_ddr_controller.svh"
   `include "i3c_handoff.svh"
   `include "i3c_mlane.svh"
   `include "i3c_hdr_bt_controller.svh"

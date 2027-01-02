@@ -161,6 +161,10 @@ See [Negotiate I3C secondary readiness and controller handoff delay](spec/handof
 
 See [Return borrowed I3C controller role to the prior owner](spec/controller_pass_back.md). Runtime qualification remains NOT_RUN.
 
+## HDR-DDR Common Command Codes
+
+See [Send broadcast and direct CCC chains in HDR-DDR](spec/hdr_ddr_ccc.md) for the controller interface against an external HDR-DDR CCC target.
+
 ## HDR-BT group lane configuration
 
 See [Configure and read back I3C HDR-BT group formats through MLANE](spec/group_mlane.md). Runtime qualification remains NOT_RUN.

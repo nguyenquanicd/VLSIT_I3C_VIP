@@ -1003,12 +1003,12 @@ task automatic flow_edge(input bit drive,value,output logic sampled);
   scl=!scl; sampled=sda_in;
   repeat(ddr_hold_ticks) tick();
 endtask
-// Match flags to ENDXFER settings already negotiated with this target.
-task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
+// Exchange one HDR-DDR command and its data while already in HDR mode.
+task automatic flow_ddr_words(input byte unsigned opcode,input bit[6:0] address,
     input bit write_ack,early,crc_after_stop,input int unsigned max_read,
-    inout bit[15:0] data[$],output int unsigned transferred,status);
-  bit ack,rd,supported,abort_now;
-  bit [7:0] enter_cmd;
+    inout bit[15:0] data[$],output int unsigned transferred,status,
+    input bit park_first=0);
+  bit rd,abort_now;
   bit [15:0] w;
   bit [19:0] symbol;
   bit [4:0] crc;
@@ -1017,20 +1017,6 @@ task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
   logic [9:0] trailer;
   rd=opcode[7]; transferred=0; status=4;
   if((rd && !max_read) || (!rd && !data.size()) || !ddr_setup_ticks || !ddr_hold_ticks) return;
-  if(group_members.exists(address)) begin
-    if(rd) return;
-    group_hdr_supported(address,supported);
-    if(!supported) return;
-  end else begin
-    if(!capabilities.exists(address)) begin
-      discover_hdr(address,supported); if(!supported) return;
-    end
-    if(!capabilities[address][0]) return;
-  end
-  retry_header('hfc,4,ack); if(!ack) return;
-  enter_cmd='h20;
-  for(int i=7;i>=0;i--) sdr(enter_cmd[i],1);
-  sdr(~^enter_cmd,1);
   w={opcode,address,1'b0}; w[0]=^(w&16'h5554);
   symbol={2'b01,w,hdr_parity(w)}; crc=hdr_crc(31,w);
   for(int i=19;i>=0;i--) flow_edge(1,symbol[i],sample);
@@ -1040,7 +1026,7 @@ task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
     if(!rd && transferred==data.size()) begin
       flow_edge(1,0,sample); flow_edge(1,1,sample); break;
     end
-    flow_edge(!rd || !transferred,1,first);
+    flow_edge((!rd || !transferred) && !(park_first && !transferred),1,first);
     if(first===0 && rd && transferred) begin
       flow_edge(0,0,second); if(second!==1) status=1;
       break;
@@ -1079,6 +1065,36 @@ task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
       if(!drive && sample!==trailer[j]) status=3;
     end
   end
+endtask
+
+task automatic enter_hdr_ddr(output bit ack);
+  const bit [7:0] enter_cmd=8'h20;
+  retry_header(8'hfc,4,ack);
+  if(!ack) return;
+  for(int i=7;i>=0;i--) sdr(enter_cmd[i],1);
+  sdr(~^enter_cmd,1);
+endtask
+
+// Match flags to ENDXFER settings already negotiated with this target.
+task automatic flow_ddr(input byte unsigned opcode,input bit[6:0] address,
+    input bit write_ack,early,crc_after_stop,input int unsigned max_read,
+    inout bit[15:0] data[$],output int unsigned transferred,status);
+  bit ack,rd,supported;
+  rd=opcode[7]; transferred=0; status=4;
+  if((rd && !max_read) || (!rd && !data.size()) || !ddr_setup_ticks || !ddr_hold_ticks) return;
+  if(group_members.exists(address)) begin
+    if(rd) return;
+    group_hdr_supported(address,supported);
+    if(!supported) return;
+  end else begin
+    if(!capabilities.exists(address)) begin
+      discover_hdr(address,supported); if(!supported) return;
+    end
+    if(!capabilities[address][0]) return;
+  end
+  enter_hdr_ddr(ack);
+  if(!ack) return;
+  flow_ddr_words(opcode,address,write_ack,early,crc_after_stop,max_read,data,transferred,status);
   hdr_exit();
 endtask
 
